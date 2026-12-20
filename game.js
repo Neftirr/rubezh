@@ -1,0 +1,803 @@
+import { surfaces } from './impacts.js'
+import * as T from './assets/three.module.min.js'
+import { rig } from './camera.js'
+import { soldier } from './actors.js'
+import { noise, bang } from './audio.js'
+const V = T.Vector3,
+  clamp = T.MathUtils.clamp,
+  damp = T.MathUtils.damp,
+  $ = (id) => document.getElementById(id)
+const random = () => Math.random() - 0.5
+const pad = (x) => String(Math.floor(x)).padStart(2, '0')
+export function game(cfg, end, renderer) {
+  const {
+    scene,
+    camera,
+    eye,
+    weapon,
+    guns,
+    burst,
+    lamp,
+    yard,
+    size,
+    render,
+    canvas,
+  } = rig(cfg, renderer)
+  const keys = new Set(),
+    velocity = new V(),
+    player = new V(),
+    ray = new T.Ray(),
+    scratch = new V(),
+    reticle = new T.Vector2()
+  let pistol = false,
+    draw = 0,
+    gun = guns[0],
+    stock,
+    lockedShot = false,
+    roll = 0,
+    low = 0
+  function equip(index) {
+    stock[+pistol] = [ammo, reserve]
+    pistol = !!index
+    ;[ammo, reserve] = stock[index]
+    gun = guns[index]
+    guns.forEach((g, i) => {
+      g.frame.visible = i === index
+      g.animate(0, 5, false, false)
+    })
+    reload = 0
+    draw = 0.43
+    trigger = lockedShot = false
+    queued = 0
+    since = 5
+  }
+  let yaw,
+    pitch,
+    lagX,
+    lagY,
+    lean,
+    crouch,
+    aim,
+    run,
+    stride,
+    step,
+    kick,
+    bump,
+    drift,
+    ammo,
+    reserve,
+    reload,
+    delay,
+    flash,
+    damage,
+    hp,
+    time,
+    points,
+    trigger,
+    focus,
+    torch,
+    ending
+  const hits = surfaces(scene)
+  const bots = Array.from({ length: 5 }, (_, i) => soldier(scene, i))
+  const spawn = cfg.hall
+    ? [
+        [0.2, 6],
+        [12, 4],
+        [-11, -6],
+        [0, -12],
+        [9, -19],
+      ]
+    : [
+        [-2, 5],
+        [11, 2],
+        [-12, -5],
+        [1, -10],
+        [8, -19],
+      ]
+  let kickV = 0,
+    slideV = 0,
+    twist = 0,
+    twistV = 0,
+    since = 5,
+    queued = 0,
+    swap = -1
+  const charge = () => (pistol ? 1.83 : 2.26)
+  function springs(dt) {
+    // Substep for stable recovery even during a long browser frame.
+    for (let n = Math.ceil(dt * 165), i = 0; i < n; i++) {
+      const h = dt / n
+      kickV -= (kick * 159 + kickV * 20) * h
+      kick += kickV * h
+      slideV -= (bump * 1140 + slideV * 42) * h
+      bump += slideV * h
+      twistV -= (twist * 290 + twistV * 24) * h
+      twist += twistV * h
+    }
+  }
+  const brass = new T.MeshStandardMaterial({
+    color: 0xd9a652,
+    metalness: 0.61,
+    roughness: 0.27,
+  })
+  const chip = new T.MeshBasicMaterial({ color: 0xd4c7b5 })
+  const casing = new T.CylinderGeometry(0.008, 0.008, 0.036, 10),
+    debris = new T.TetrahedronGeometry(0.021)
+  const fragments = Array.from({ length: 80 }, () => {
+    const obj = new T.Mesh(casing, brass)
+    scene.add(obj)
+    return { obj, v: new V(), age: 0 }
+  })
+  let next = 0
+  function eject(pos, velocity, shell) {
+    const f = fragments[next++ % fragments.length]
+    f.obj.geometry = shell ? casing : debris
+    f.obj.material = shell ? brass : chip
+    f.age = shell ? 3 : 0.27
+    f.v.copy(velocity)
+    f.obj.position.copy(pos)
+    f.obj.visible = true
+  }
+  function particles(dt) {
+    for (let f of fragments) {
+      if (f.age <= 0) continue
+      f.age -= dt
+      f.obj.visible = f.age > 0
+      let p = f.obj.position
+      if (p.y < 0.014 && f.v.length() < 0.32) continue
+      f.v.y -= 9.81 * dt
+      p.addScaledVector(f.v, dt)
+      f.obj.rotation.z += dt * 18
+      f.obj.rotation.x += dt * 11
+      if (p.y < 0.013) {
+        if (f.v.y < -3 && f.obj.geometry === casing)
+          noise(7900, 0.094, 0.1, 0, 0.55)
+        p.y = 0.013
+        f.v.y *= -0.42
+        f.v.x *= 0.57
+        f.v.z *= 0.57
+      }
+    }
+  }
+  function clear() {
+    keys.clear()
+    trigger = focus = lockedShot = false
+  }
+  function reset() {
+    clear()
+    player.set(0, 0, 19)
+    velocity.setScalar(0)
+    yaw =
+      lagX =
+      lagY =
+      lean =
+      crouch =
+      aim =
+      run =
+      stride =
+      step =
+      kick =
+      bump =
+      drift =
+      reload =
+      delay =
+      flash =
+      damage =
+      time =
+      points =
+      ending =
+        0
+    pitch = -0.033
+    hp = 100
+    ammo = 30
+    reserve = 150
+    stock = [
+      [30, 150],
+      [15, 60],
+    ]
+    pistol = false
+    equip(cfg.hall ? 1 : 0)
+    roll = low = 0
+    lockedShot = false
+    torch = false
+    hits.clear()
+    kickV = slideV = twist = twistV = queued = 0
+    since = 5
+    swap = -1
+    for (let f of fragments) {
+      f.obj.visible = false
+      f.age = 0
+    }
+    bots.forEach((b, i) => {
+      b.body.position.set(spawn[i][0], 0, spawn[i][1])
+      b.body.rotation.set(0, Math.PI, 0, 'YXZ')
+      b.reset()
+      Object.assign(b, {
+        life: 100,
+        wait: 3.2 + i * 0.36,
+        alert: 0,
+        walk: 0,
+        flashTime: 0,
+        collapse: null,
+        velocity: new V(),
+        rest: 1,
+        duck: 0,
+        stagger: 0,
+        rounds: 9 + i,
+        rearm: 0,
+        side: i % 2 ? 1 : -1,
+      })
+    })
+  }
+  function key(code, on) {
+    if (!on) {
+      keys.delete(code)
+      return
+    }
+    if (keys.has(code)) return
+    keys.add(code)
+    if (
+      (code === 'Digit1' || code === 'Digit2') &&
+      !reload &&
+      !draw &&
+      swap < 0
+    ) {
+      const choice = code === 'Digit1' ? 0 : 1
+      if (choice !== +pistol) {
+        swap = choice
+        draw = 0.21
+      }
+    }
+    if (
+      code === 'KeyR' &&
+      ammo < (pistol ? 15 : 30) &&
+      reserve &&
+      !reload &&
+      !draw
+    ) {
+      reload = charge()
+      noise(2800, 0.21, 0.25)
+    }
+    if (code === 'KeyF') {
+      torch = !torch
+      noise(4500, 0.09, 0.13)
+    }
+  }
+  function look(dx, dy) {
+    let s = cfg.sens * 0.000022 * (1 - aim * 0.46)
+    yaw -= dx * s
+    pitch = clamp(pitch - dy * s, -1.34, 1.34)
+    lagX = clamp(lagX + dx * s, -0.22, 0.22)
+    lagY = clamp(lagY + dy * s, -0.18, 0.18)
+  }
+  // Resolve each horizontal axis independently to slide along cover.
+  function move(pos, dx, dz, r) {
+    for (let axis of ['x', 'z']) {
+      let other = axis === 'x' ? 'z' : 'x'
+      pos[axis] += axis === 'x' ? dx : dz
+      for (let { min, max } of yard.bounds) {
+        if (
+          pos[other] <= min[other] - r ||
+          pos[other] >= max[other] + r ||
+          pos[axis] <= min[axis] - r ||
+          pos[axis] >= max[axis] + r
+        )
+          continue
+        pos[axis] =
+          pos[axis] < (min[axis] + max[axis]) / 2
+            ? min[axis] - r
+            : max[axis] + r
+      }
+    }
+  }
+  function wall(origin, dir) {
+    ray.set(origin, dir)
+    let d = 100
+    for (let b of yard.bounds)
+      if (ray.intersectBox(b, scratch))
+        d = Math.min(d, scratch.distanceTo(origin))
+    if (dir.y < 0) d = Math.min(d, -origin.y / dir.y)
+    return d
+  }
+
+  function shoot() {
+    delay = (pistol ? 0.16 : 0.099) + Math.max(-0.02, Math.min(0, delay))
+    since = 0
+    queued = 0
+    lockedShot = pistol && trigger
+    ammo--
+    flash = 0.038
+    bang(1, 0, pistol)
+    let dir = new V((reticle.x - 0.5) * 2, (reticle.y - 0.5) * 2, 0.5)
+      .unproject(camera)
+      .sub(camera.position)
+      .normalize()
+    let spread =
+      (0.008 -
+        0.0068 * aim +
+        velocity.length() * 0.0025 +
+        Math.abs(kick) * 0.096) *
+      (1 - crouch * 0.2)
+    dir
+      .add(new V(random(), random(), random()).multiplyScalar(spread))
+      .normalize()
+    const info = hits.trace(camera.position, dir)
+    let d = info?.distance ?? 85,
+      victim,
+      damageValue
+    ray.set(camera.position, dir)
+    for (const b of bots) {
+      if (b.life <= 0) continue
+      const result = b.intersect(ray, d)
+      if (result) {
+        victim = b
+        d = result.distance
+        damageValue = result.damage
+      }
+    }
+    const hit = ray.at(d, new V())
+    eject(
+      camera.localToWorld(new V(0.105, -0.095, -0.36)),
+      new V(1.7 + random(), 1.15 + random(), random()).applyQuaternion(
+        camera.quaternion,
+      ),
+      true,
+    )
+    if (victim) {
+      victim.life -= damageValue
+      victim.hit()
+      victim.stagger = 0.3
+      victim.alert = 8
+      victim.wait += 0.21
+      noise(380, 0.14, 0.8, 0.046)
+      if (victim.life <= 0) {
+        victim.collapse = victim.falling(yard.bounds, dir, victim.velocity)
+        points++
+        if (points === 5) ending = 1.64
+      }
+    } else if (info) {
+      const normal = hits.impact(info, dir)
+      for (let j = 0; j < 6; j++)
+        eject(
+          hit,
+          new V(random(), random(), random()).addScaledVector(
+            normal,
+            1 + Math.random(),
+          ),
+          false,
+        )
+    }
+    const control = 1 - 0.27 * aim - 0.1 * crouch
+    kickV += (pistol ? 1.05 : 0.68) * control
+    slideV += (pistol ? 6.8 : 3.47) * control
+    bump += (pistol ? 0.068 : 0.035) * control
+    twistV += (random() * 2 - 0.41) * control
+    drift += random() * 0.021
+    for (let b of bots) if (b.body.position.distanceTo(player) < 23) b.alert = 8
+  }
+  // A shared breadth-first distance field guides patrols around containers.
+  const dirs = [
+      [0, 1],
+      [0, -1],
+      [1, 0],
+      [-1, 0],
+    ],
+    index = (x, z) => x + 16 + (z + 22) * 33
+  const tiles = new Int16Array(33 * 45).fill(-1),
+    field = tiles.slice()
+  for (let x = -15; x <= 15; x++)
+    for (let z = -21; z <= 21; z++) {
+      let p = new V(x, 0, z)
+      move(p, 0, 0, 0.37)
+      if (p.x === x && p.z === z) tiles[index(x, z)] = 999
+    }
+  function paths() {
+    field.set(tiles)
+    let queue = [[Math.round(player.x), Math.round(player.z)]]
+    field[index(...queue[0])] = 0
+    for (let [x, z] of queue)
+      for (let [a, c] of dirs) {
+        let id = index(x + a, z + c)
+        if (field[id] === 999) {
+          field[id] = field[index(x, z)] + 1
+          queue.push([x + a, z + c])
+        }
+      }
+  }
+  function enemies(dt) {
+    if (Math.floor(time * 5) !== Math.floor((time - dt) * 5) || time <= dt)
+      paths()
+    for (let b of bots) {
+      let p = b.body.position
+      b.flashTime -= dt
+      b.flash.visible = b.flashTime > 0 && b.life > 0
+      if (b.life <= 0) {
+        b.collapse(dt)
+        continue
+      }
+      let eyePos = p.clone().setY(1.39),
+        dir = camera.position.clone().sub(eyePos),
+        dist = dir.length()
+      dir.normalize()
+      let seen = dist < 27 && wall(eyePos, dir) > dist
+      b.wait -= dt
+      b.stagger = Math.max(0, b.stagger - dt)
+      b.rearm = Math.max(0, b.rearm - dt)
+      b.rest = damp(b.rest, !seen || b.rearm > 0 ? 1 : 0, 10, dt)
+      b.duck = damp(b.duck, b.stagger || b.rearm ? 1 : 0, 9, dt)
+      b.alert -= dt
+      if (seen) b.alert = 5
+      let dx = 0,
+        dz = 0
+      if (!seen && (b.alert > 0 || time > 25)) {
+        let x = Math.round(p.x),
+          z = Math.round(p.z),
+          best = 999
+        for (let [a, c] of dirs) {
+          let cost = field[index(x + a, z + c)]
+          if (cost >= 0 && cost < best) {
+            best = cost
+            dx = x + a - p.x
+            dz = z + c - p.z
+          }
+        }
+      } else if (seen) {
+        let turn = Math.atan2(-dir.x, -dir.z) - b.body.rotation.y
+        b.body.rotation.y += clamp(
+          Math.atan2(Math.sin(turn), Math.cos(turn)),
+          -dt * 5.4,
+          dt * 5.4,
+        )
+        if (dist > 15) {
+          dx = dir.x
+          dz = dir.z
+        } else if (dist > 4 && Math.sin(time * 1.76 + b.side) > 0.05) {
+          dx = dir.z * b.side
+          dz = -dir.x * b.side
+        }
+        if (
+          b.wait <= 0 &&
+          !ending &&
+          Math.cos(turn) > 0.96 &&
+          b.rest < 0.12 &&
+          !b.stagger &&
+          !b.rearm
+        ) {
+          b.wait = 0.79 + Math.random() * 0.61
+          if (!--b.rounds) {
+            b.rounds = 11
+            b.rearm = 2.2
+          }
+          b.flashTime = 0.06
+          b.flash.visible = true
+          let pan = dir.z * Math.sin(yaw) - dir.x * Math.cos(yaw)
+          bang(Math.min(0.64, 5 / dist), pan)
+          if (
+            Math.random() <
+            clamp(
+              0.74 - dist * 0.023 - velocity.length() * 0.057 - crouch * 0.08,
+              0.1,
+              0.76,
+            )
+          ) {
+            hp -= 24
+            damage = 1
+            noise(260, 0.31, 1)
+            drift += random() * 0.065
+            if (hp <= 0) ending = 0.68
+          } else {
+            const miss = dir
+              .clone()
+              .add(
+                new V(random(), random(), random()).multiplyScalar(1.7 / dist),
+              )
+              .normalize()
+            const info = hits.trace(eyePos, miss)
+            if (info && info.point.distanceTo(camera.position) < 15)
+              hits.impact(info, miss)
+          }
+        }
+      } else b.wait = Math.max(0.88, b.wait)
+      const pace = b.stagger
+        ? 0.09
+        : b.rearm
+          ? 0.53
+          : seen
+            ? 1.14
+            : b.alert > 0
+              ? 2.45
+              : 1.55
+      b.velocity.lerp(
+        new V(dx, 0, dz).normalize().multiplyScalar(pace),
+        1 - Math.exp(-dt * 9),
+      )
+      let speed = 0
+      if (b.velocity.lengthSq() > 0.002) {
+        let delta = b.velocity.clone().multiplyScalar(dt)
+        let old = p.clone()
+        move(p, delta.x, delta.z, 0.32)
+        if (
+          p.distanceTo(player) < 0.82 ||
+          bots.some(
+            (o) =>
+              o !== b && o.life > 0 && p.distanceTo(o.body.position) < 0.68,
+          )
+        )
+          p.copy(old)
+        if (old.distanceTo(p) < dt * 0.3) b.side *= -1
+        speed = p.distanceTo(old) / dt
+        if (!seen) {
+          const deltaYaw = Math.atan2(-delta.x, -delta.z) - b.body.rotation.y
+          b.body.rotation.y += clamp(
+            Math.atan2(Math.sin(deltaYaw), Math.cos(deltaYaw)),
+            -dt * 6,
+            dt * 6,
+          )
+        }
+        const gait = Math.floor(b.walk / Math.PI)
+        b.walk += old.distanceTo(p) * 5.35
+        if (gait !== Math.floor(b.walk / Math.PI) && dist < 13) {
+          const pan = dir.z * Math.sin(yaw) - dir.x * Math.cos(yaw)
+          const gain = (1 - dist / 13) * (seen ? 0.53 : 0.27)
+          noise(310, 0.22, gain, 0, pan)
+          noise(2230, 0.19, gain * 0.16, 0.02, pan)
+        }
+      }
+      b.animate(
+        dt,
+        speed,
+        b.duck,
+        b.flash.visible,
+        dist > 4 && dist < 15 && seen ? b.side : 0,
+        b.rest,
+      )
+    }
+  }
+  function update(dt) {
+    time += dt
+    yard.weather(dt)
+    particles(dt)
+    hits.update(dt)
+    since += dt
+    queued = Math.max(0, queued - dt)
+    const held = (k) => +keys.has(k),
+      motion = cfg.motion / 100
+    let x = held('KeyD') - held('KeyA'),
+      z = held('KeyS') - held('KeyW')
+    crouch = damp(crouch, held('KeyC') || held('ControlLeft'), 12, dt)
+    run = damp(
+      run,
+      held('ShiftLeft') &&
+        z < 0 &&
+        !focus &&
+        !trigger &&
+        crouch < 0.1 &&
+        !reload
+        ? 1
+        : 0,
+      9,
+      dt,
+    )
+    draw = Math.max(0, draw - dt)
+    if (swap >= 0 && !draw) {
+      equip(swap)
+      swap = -1
+    }
+    aim = damp(aim, focus && !reload && !draw ? 1 : 0, 12, dt)
+    lean = damp(lean, (held('KeyE') - held('KeyQ')) * (1 - run), 11, dt)
+    let speed = (2.47 + run * 2.95) * (1 - 0.45 * crouch) * (1 - 0.46 * aim)
+    let direction = new V(x, 0, z)
+      .normalize()
+      .applyAxisAngle(new V(0, 1, 0), yaw)
+    velocity.lerp(direction.multiplyScalar(speed), 1 - Math.exp(-dt * 12))
+    let before = player.clone()
+    move(player, velocity.x * dt, velocity.z * dt, 0.34)
+    if (
+      bots.some((b) => b.life > 0 && b.body.position.distanceTo(player) < 0.65)
+    )
+      player.copy(before)
+    let travel = before.distanceTo(player)
+    stride += travel * (4.38 - run * 0.87)
+    if (Math.floor(stride / Math.PI) > step) {
+      step++
+      noise(260 + random() * 60, 0.23, 0.74 + run * 0.45)
+      noise(3300, 0.17, 0.115, 0.014)
+    }
+    const bob = motion * Math.min(1, travel / dt / 3) * (1 - 0.72 * aim)
+    let side = 0.32 * lean + 0.049 * bob * Math.sin(stride)
+    camera.position.copy(player)
+    move(camera.position, side * Math.cos(yaw), -side * Math.sin(yaw), 0.13)
+    camera.position.y =
+      1.54 -
+      0.59 * crouch +
+      0.046 * bob * Math.sin(stride * 2) +
+      0.012 * bob * Math.sin(stride * 4 - 0.91) +
+      0.007 * Math.sin(time * 2) * motion
+    springs(dt)
+    drift = damp(drift, 0, 6, dt)
+
+    lagX = damp(lagX, 0, 9.2 + aim * 4, dt)
+    lagY = damp(lagY, 0, 9.2 + aim * 4, dt)
+    roll = damp(
+      roll,
+      -lean * 0.41 +
+        motion *
+          (lagX * 0.39 -
+            x * 0.049 +
+            bob * 0.045 * Math.sin(stride) +
+            0.008 * Math.sin(time * 1.8)),
+      12,
+      dt,
+    )
+    camera.rotation.set(
+      pitch +
+        kick +
+        bump * 0.11 +
+        bob * 0.014 * Math.cos(stride * 2) -
+        lagY * 0.18 * motion,
+      yaw + drift + lagX * 0.18 * motion,
+      roll + twist * 0.18,
+      'YXZ',
+    )
+    camera.fov = 78 - aim * 18 + run * 6
+    camera.updateProjectionMatrix()
+    camera.updateMatrixWorld()
+    flash -= dt
+    delay -= dt
+    if (reload > 0) {
+      let prev = reload
+      reload = Math.max(0, reload - dt)
+      for (const [phase, hz, vol] of [
+        [0.205, 3400, 0.33],
+        [0.24, 1020, 0.39],
+        [0.49, 380, 0.21],
+        [0.7, 890, 0.58],
+        [0.72, 2750, 0.37],
+        [0.814, 4800, 0.36],
+        [0.87, 1750, 0.51],
+      ]) {
+        const left = charge() * (1 - phase)
+        if (prev > left && reload <= left) noise(hz, 0.14, vol)
+      }
+      if (!reload) {
+        let n = Math.min((pistol ? 15 : 30) - ammo, reserve)
+        ammo += n
+        reserve -= n
+      }
+    }
+    const t = reload ? 1 - reload / charge() : 0,
+      S = T.MathUtils.smoothstep
+    const cycle = S(t, 0, 0.205) - S(t, 0.8, 1),
+      seat = Math.sin(Math.PI * S(t, 0.7, 0.785)),
+      tilt = S(t, 0.07, 0.29) - S(t, 0.665, 0.945),
+      rest = 1 - aim
+    const nearby = wall(camera.position, camera.getWorldDirection(new V()))
+    low = damp(
+      low,
+      Math.max(
+        swap >= 0 ? 1 - draw / 0.21 : draw / 0.43,
+        run,
+        1 - T.MathUtils.smoothstep(nearby, 0.32, pistol ? 0.67 : 0.96),
+      ),
+      16,
+      dt,
+    )
+    const sx = lagX * (0.24 - 0.21 * aim),
+      sy = lagY * (0.22 - 0.19 * aim)
+    const breathe =
+      motion * (0.0028 * Math.sin(time * 2.1) + 0.00085 * Math.sin(time * 3.1))
+    weapon.position.set(
+      rest * (pistol ? 0.074 : 0.099) -
+        sx +
+        bob * 0.026 * Math.sin(stride - 0.47) +
+        cycle * 0.038 -
+        tilt * 0.025,
+      -0.003 -
+        rest * (pistol ? 0.101 : 0.11) -
+        sy +
+        bob * 0.017 * Math.cos(stride * 2 - 0.65) -
+        low * 0.14 -
+        (-cycle * 0.113 - seat * 0.014) +
+        breathe,
+      (pistol ? -0.399 : -0.412) -
+        rest * 0.046 +
+        bump * 0.34 +
+        low * 0.064 +
+        cycle * (pistol ? 0.072 : 0.006),
+    )
+    weapon.rotation.set(
+      -0.078 * rest -
+        lagY * 0.35 +
+        bump +
+        cycle * 0.25 +
+        seat * 0.062 -
+        low * 0.51,
+      0.16 * rest - lagX * 0.39 + low * 0.56 + tilt * 0.61,
+      -0.071 * rest -
+        0.26 * lean -
+        lagX * 0.52 +
+        -cycle * 0.67 +
+        twist +
+        low * 0.43 +
+        bob * 0.055 * Math.sin(stride),
+      'YXZ',
+    )
+    weapon.updateMatrixWorld()
+    eye.updateMatrixWorld()
+    const dot = weapon
+      .localToWorld(new V(0, 0, pistol ? -0.163 : -0.044))
+      .project(eye)
+    reticle.set(
+      0.5 + 0.5 * dot.x * aim + rest * (0.008 - sx),
+      0.5 + 0.5 * dot.y * aim + rest * (-0.029 - sy),
+    )
+    if (
+      (trigger || queued > 0) &&
+      !draw &&
+      !lockedShot &&
+      !reload &&
+      delay <= 0 &&
+      ammo &&
+      low < 0.48 &&
+      !ending
+    )
+      shoot()
+    gun.animate(t, since, flash > 0, !ammo)
+    gun.flash.material.rotation = Math.random() * 6
+    burst.position
+      .copy(camera.position)
+      .addScaledVector(camera.getWorldDirection(scratch), 0.57)
+    burst.intensity = flash > 0 ? ((pistol ? 14 : 23) * flash) / 0.038 : 0
+    lamp.position.copy(camera.position)
+    lamp.target.position.copy(camera.position).add(scratch)
+    lamp.intensity = torch ? 210 : 0
+    enemies(dt)
+    damage = Math.max(0, damage - dt * 1.45)
+    $('damage').style.opacity =
+      hp <= 0 ? 1 : Math.min(1, damage + (100 - hp) * 0.003)
+    $('hud').classList.toggle('status', keys.has('Tab'))
+    $('time').textContent = pad(time / 60) + ':' + pad(time % 60)
+    $('ammo').textContent = pad(ammo) + ' / ' + reserve
+    $('count').textContent = 'ЦЕЛИ  ' + points + ' / 5'
+    $('info').textContent = ending
+      ? hp <= 0
+        ? 'СИГНАЛ ПОТЕРЯН'
+        : points === 5
+          ? 'СЕКТОР ЧИСТ'
+          : 'НЕТ ПАТРОНОВ'
+      : reload
+        ? 'ПЕРЕЗАРЯДКА'
+        : !ammo
+          ? reserve
+            ? '[R] ПЕРЕЗАРЯДКА'
+            : 'НЕТ ПАТРОНОВ'
+          : ''
+    if (hp <= 0) {
+      camera.rotation.z += 0.68 - ending
+      camera.position.y *= ending / 0.68
+    }
+    render(time, aim, reticle, lagX * motion, (lagY + bump) * motion)
+    if (!ammo && !reserve && !ending) {
+      if (stock[+!pistol].some(Boolean)) equip(+!pistol)
+      else ending = 1
+    }
+    if (ending && (ending -= dt) <= 0)
+      end(points === 5, points, $('time').textContent)
+  }
+  return {
+    canvas,
+    reset,
+    update,
+    look,
+    key,
+    size,
+    clear,
+    button: (n, on) => {
+      if (n === 0) {
+        if (on && !reload && !draw) queued = 0.147
+        trigger = on
+        if (!on) lockedShot = false
+      }
+      if (n === 2) focus = on
+    },
+  }
+}

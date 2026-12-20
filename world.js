@@ -1,0 +1,543 @@
+import { hall } from './hall.js'
+import { prop } from './models.js'
+import * as T from './assets/three.module.min.js'
+const V = T.Vector3,
+  loader = new T.TextureLoader()
+export function tex(name, normal = false) {
+  const t = loader.load('assets/' + name + (normal ? '_n' : '') + '.webp')
+  t.wrapS = t.wrapT = T.RepeatWrapping
+  t.anisotropy = 4
+  if (!normal) t.colorSpace = T.SRGBColorSpace
+  return t
+}
+export function paint(draw, w = 256, h = w) {
+  const c = document.createElement('canvas')
+  c.width = w
+  c.height = h
+  draw(c.getContext('2d'), w, h)
+  const t = new T.CanvasTexture(c)
+  t.colorSpace = T.SRGBColorSpace
+  return t
+}
+export const glow = paint((c) => {
+  let g = c.createRadialGradient(128, 128, 0, 128, 128, 128)
+  for (let [r, a] of [
+    [0, 1],
+    [0.09, 0.73],
+    [0.3, 0.24],
+    [0.65, 0.06],
+    [1, 0],
+  ])
+    g.addColorStop(r, 'rgba(255,255,255,' + a + ')')
+  c.fillStyle = g
+  c.fillRect(0, 0, 256, 256)
+})
+export function halo(parent, x, y, z, size, color = 0xff8024) {
+  let s = new T.Sprite(
+    new T.SpriteMaterial({
+      map: glow,
+      color,
+      transparent: true,
+      blending: T.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    }),
+  )
+  s.position.set(x, y, z)
+  s.scale.setScalar(size)
+  parent.add(s)
+  return s
+}
+export function makeYard(scene, mirror, inside) {
+  let seed = 812
+  function rand() {
+    seed = (seed * 16807) % 2147483647
+    return seed / 2147483647
+  }
+  scene.fog = new T.FogExp2(0x94a4b3, 0.026)
+  const sky = tex('sky')
+  sky.mapping = T.EquirectangularReflectionMapping
+  scene.background = sky
+  scene.backgroundIntensity = 1.35
+  scene.environment = sky
+  scene.environmentIntensity = 0.38
+  scene.add(new T.HemisphereLight(0xcde3ff, 0x89796d, 1.22))
+  let sun = new T.DirectionalLight(0xffebd1, 2.1)
+  sun.position.set(-23, 32, -21)
+  sun.castShadow = true
+  const fill = new T.DirectionalLight(0xb8d6ff, 1.05)
+  fill.position.set(1, 2, 4)
+  scene.add(fill)
+  Object.assign(sun.shadow.camera, {
+    left: -29,
+    right: 29,
+    bottom: -29,
+    top: 29,
+    near: 1,
+    far: 90,
+  })
+  sun.shadow.mapSize.set(2048, 2048)
+  sun.shadow.normalBias = 0.026
+  sun.shadow.bias = -0.00015
+  scene.add(sun)
+  const surface = (name, color, roughness = 0.85, metalness = 0) =>
+    new T.MeshStandardMaterial({
+      map: tex(name),
+      normalMap: tex(name, true),
+      color,
+      roughness,
+      metalness,
+    })
+  const concrete = surface('concrete_wall_004', 0xd1cdc0),
+    brick = surface('brick_wall_04', 0xa48e89),
+    rust = surface('rusty_metal_02', 0xa77b5e, 0.6, 0.35),
+    iron = surface('corrugated_iron_02', 0xb9c2c8, 0.58, 0.12)
+  const red = surface('corrugated_iron_02', 0xff7048, 0.6, 0.16),
+    blue = surface('corrugated_iron_02', 0x4884a6, 0.6, 0.16)
+  const solid = (color, metalness = 0.1, roughness = 0.68) =>
+    new T.MeshStandardMaterial({ color, roughness, metalness })
+  const steel = solid(0x303437, 0.55),
+    black = solid(0x111519),
+    yellow = solid(0xc17a1d),
+    glass = solid(0x263645, 0.45, 0.17)
+  const light = new T.MeshBasicMaterial({ color: 0xffe6af }),
+    litWindow = new T.MeshBasicMaterial({ color: 0xc38c57 })
+  const road = inside
+    ? surface('concrete_debris', 0xc6c5c6, 0.96)
+    : surface('worn_asphalt', 0x65696b, 0.54)
+  const ground = new T.Mesh(new T.PlaneGeometry(96, 96), road)
+  ground.rotation.x = -Math.PI / 2
+  ground.receiveShadow = true
+  scene.add(ground)
+  for (let m of [road.map, road.normalMap]) m.repeat.set(18, 18)
+  if (inside)
+    road.onBeforeCompile = (s) => {
+      s.fragmentShader = s.fragmentShader.replace(
+        '#include <map_fragment>',
+        `
+      #include <map_fragment>
+      vec3 patchColor=texture2D(map,vMapUv*.41+vec2(.303,.143)).rgb;
+      float dust=smoothstep(.03,.31,patchColor.r);
+      diffuseColor.rgb*=mix(vec3(.18,.145,.12),vec3(.99),dust);
+    `,
+      )
+    }
+  // Reflect the yard through irregular shallow puddles on the asphalt.
+  const reflection = { value: 1 }
+  if (!inside)
+    road.onBeforeCompile = (s) => {
+      s.uniforms.reflected = { value: mirror.texture }
+      s.uniforms.wet = reflection
+      s.vertexShader =
+        'varying vec4 proj;\n' +
+        s.vertexShader.replace(
+          '#include <project_vertex>',
+          '#include <project_vertex>\nproj=gl_Position;',
+        )
+      s.fragmentShader =
+        'varying vec4 proj; uniform sampler2D reflected;uniform float wet;\n' +
+        s.fragmentShader.replace(
+          '#include <opaque_fragment>',
+          `
+   vec2 st=proj.xy/proj.w*.5+.5;
+   vec2 bump=texture2D(normalMap,vMapUv).xy-.5;
+   float mask=texture2D(map,vMapUv*.41).r;
+   float puddle=smoothstep(.04,.18,mask);
+   float rim=pow(1.-abs(dot(normalize(vViewPosition),normal)),3.);
+   vec3 refl=texture2D(reflected,vec2(st.x,1.-st.y)+bump*(.048-.041*puddle)).rgb;
+   outgoingLight=mix(outgoingLight,refl,wet*(.044+.45*rim+.26*puddle));
+   #include <opaque_fragment>`,
+        )
+    }
+  const bounds = [],
+    batches = new Map()
+  // Bake static props together, with metre-scaled UVs and darker lower edges.
+  function bake(g, m, x, y, z, scale = 3) {
+    g.translate(x, y, z)
+    g.computeBoundingBox()
+    let b = batches.get(m)
+    if (!b) {
+      b = { p: [], n: [], uv: [], c: [], idx: [] }
+      batches.set(m, b)
+    }
+    const base = b.p.length / 3,
+      { position: p, normal: n, uv } = g.attributes,
+      lo = g.boundingBox.min.y,
+      hi = g.boundingBox.max.y
+    let tint = 0.83 + rand() * 0.17
+    for (let i = 0; i < p.count; i++) {
+      let X = p.getX(i),
+        Y = p.getY(i),
+        Z = p.getZ(i),
+        nx = n.getX(i),
+        ny = n.getY(i),
+        nz = n.getZ(i)
+      b.p.push(X, Y, Z)
+      b.n.push(nx, ny, nz)
+      if (!scale) b.uv.push(uv.getX(i), uv.getY(i))
+      else
+        b.uv.push(
+          (Math.abs(nx) > 0.7 ? Z : X) / scale,
+          (Math.abs(ny) > 0.7 ? Z : Y) / scale,
+        )
+      let a =
+        tint * (lo < 0.1 && hi > 0.15 ? 0.38 + 0.62 * Math.min(1, Y / 1.3) : 1)
+      b.c.push(a, a, a)
+    }
+    for (let i of g.index.array) b.idx.push(base + i)
+    g.dispose()
+  }
+  function box(x, y, z, w, h, d, m, collide = false, tile = 3) {
+    bake(new T.BoxGeometry(w, h, d, 1, collide ? 4 : 1, 1), m, x, y, z, tile)
+    if (collide)
+      bounds.push(
+        new T.Box3(
+          new V(x - w / 2, y - h / 2, z - d / 2),
+          new V(x + w / 2, y + h / 2, z + d / 2),
+        ),
+      )
+  }
+  function pipe(x, y, z, r, h, m = rust, axis = 'y') {
+    let g = new T.CylinderGeometry(r, r, h, 12)
+    if (axis === 'x') g.rotateZ(Math.PI / 2)
+    if (axis === 'z') g.rotateX(Math.PI / 2)
+    bake(g, m, x, y, z)
+  }
+  function wire(x1, y1, z1, x2, y2, z2, sag) {
+    let curve = new T.QuadraticBezierCurve3(
+      new V(x1, y1, z1),
+      new V((x1 + x2) / 2, (y1 + y2) / 2 - sag, (z1 + z2) / 2),
+      new V(x2, y2, z2),
+    )
+    bake(new T.TubeGeometry(curve, 20, 0.022, 5), black, 0, 0, 0)
+  }
+  function sign(x, y, z, title, w, h) {
+    const map = paint(
+      (c, W, H) => {
+        c.fillStyle = '#252a2a'
+        c.fillRect(0, 0, W, H)
+        c.fillStyle = '#e2daca'
+        c.font = 'bold 175px Arial'
+        c.textAlign = 'center'
+        c.fillText(title, W / 2, 189, W * 0.9)
+        for (let i = 0; i < 13000; i++) {
+          c.fillStyle = 'rgba(20,18,16,' + rand() * 0.65 + ')'
+          c.fillRect(rand() * W, rand() * H, rand() * 5, rand() * 3)
+        }
+      },
+      512,
+      256,
+    )
+    box(x, y, z, w, h, 0.03, new T.MeshStandardMaterial({ map }), false, 0)
+  }
+  function lamp(x, y, z, real = false) {
+    box(x, y + 0.12, z, 1.05, 0.16, 0.45, black)
+    box(x, y, z, 0.9, 0.09, 0.26, light)
+    halo(scene, x, y - 0.08, z + 0.13, 3.8)
+    if (real) {
+      let p = new T.PointLight(0xff782e, 17, 6)
+      p.position.set(x, y - 0.32, z + 0.33)
+      scene.add(p)
+    }
+  }
+  if (inside) {
+    scene.remove(fill)
+    scene.fog = new T.FogExp2(0x9b9b93, 0.013)
+    scene.backgroundIntensity = 4.5
+    scene.environmentIntensity = 0.31
+    scene.children.find((o) => o.isHemisphereLight).intensity = 1.28
+    sun.position.set(-16, 29, 18)
+    sun.intensity = 10.4
+    hall({
+      scene,
+      bounds,
+      box,
+      bake,
+      pipe,
+      wire,
+      surface,
+      rand,
+      brick,
+      concrete,
+      steel,
+      rust,
+    })
+  } else {
+    // Perimeter factories, window bands and loading bays
+    for (let side of [-1, 1]) {
+      let x = side * 16
+      box(x + side, 5, 0, 2, 10, 46, brick, true)
+      box(x, 1, 0, 0.22, 2, 46, concrete)
+      box(x, 10, 0, 0.7, 0.25, 47, steel)
+      for (let z = -21; z <= 21; z += 6) {
+        box(x, 5, z, 0.65, 10, 0.5, concrete)
+        for (let y of [4, 7.6]) {
+          box(x - side * 0.15, y, z + 3, 0.12, 2.32, 5, steel)
+          for (let i = 0; i < 5; i++)
+            for (let j of [-1, 1])
+              box(
+                x - side * 0.24,
+                y + 0.56 * j,
+                z + 1 + i,
+                0.08,
+                1.04,
+                0.91,
+                rand() < 0.06 ? litWindow : rand() < 0.35 ? black : glass,
+              )
+        }
+        pipe(x - side * 0.41, 4.7, z, 0.093, 9.4)
+      }
+      for (let h of [2.26, 2.61])
+        pipe(x - side * 0.4, h, 0, 0.145, 46, rust, 'z')
+      let z = side * 23
+      box(0, 5, z, 34, 10, 2, concrete, true)
+      for (let i = -14; i <= 14; i += 7) {
+        box(i, 6.9, z - side, 6.65, 5.4, 0.15, iron)
+        box(i - 3.4, 5, z - side, 0.26, 10, 0.45, steel)
+        box(i, 2.11, z - side * 1.1, 5.7, 4.22, 0.19, black)
+        box(i, 2, z - side * 1.22, 5.32, 4, 0.09, iron)
+        if (side < 0) {
+          sign(i, 5.62, z + 1.15, '0' + (i / 7 + 3), 2.7, 1.5)
+          lamp(i, 4.38, z + 1.6, i === 0)
+        }
+      }
+      box(0, 9.8, z - side, 34, 0.24, 0.8, steel)
+    }
+    for (let x of [-12, -9, 7, 12]) {
+      let h = 19 + rand() * 11
+      pipe(x, h / 2, -27, 1, h, brick)
+      for (let y = 10; y < h; y += 2) pipe(x, y, -27, 1.08, 0.14, steel)
+      pipe(x, h, -27, 1.15, 0.42, black)
+      halo(scene, x, h + 0.25, -27, 0.95, 0xff2300)
+    }
+    for (let z of [-14, 3, 17]) {
+      for (let j = 0; j < 4; j++)
+        wire(-16, 9, z + j * 0.35, 16, 8, z + j * 0.6, 3 + rand() * 4)
+    }
+    for (let z of [-12, 11]) {
+      for (let x of [-12, 12]) {
+        box(x, 3, z, 0.44, 6, 0.44, steel, true)
+        box(x, 0.62, z, 0.62, 1.24, 0.62, yellow)
+      }
+      for (let i = 0; i < 3; i++) pipe(0, 6, z + i * 0.53, 0.23, 33, rust, 'x')
+      for (let i = -15; i <= 15; i += 3)
+        box(i, 5.7, z + 0.5, 0.14, 0.18, 1.8, steel)
+      for (let y of [5.5, 6.73]) box(0, y, z, 33, 0.13, 0.14, steel)
+      for (let x = -15; x <= 15; x += 2) box(x, 6.1, z, 0.1, 1.25, 0.1, steel)
+      lamp(-3, 5.24, z, true)
+    }
+    function container(x, z, rot, m, level = 0) {
+      let w = rot ? 6 : 2.55,
+        d = rot ? 2.55 : 6,
+        y = level * 2.7
+      box(x, y + 1.34, z, w, 2.66, d, m, true, 2.7)
+      for (let a of [-1, 1]) {
+        for (let b of [-1, 1])
+          box(
+            x + (a * w) / 2,
+            y + 1.35,
+            z + (b * d) / 2,
+            0.12,
+            2.7,
+            0.12,
+            steel,
+          )
+        for (let h of [0.11, 2.59]) {
+          box(x, y + h, z + (a * d) / 2, w, 0.16, 0.09, steel)
+          box(x + (a * w) / 2, y + h, z, 0.09, 0.16, d, steel)
+        }
+        for (let i of [-0.9, -0.22, 0.22, 0.9]) {
+          let X = x + (rot ? a * (w / 2 + 0.06) : i),
+            Z = z + (rot ? i : a * (d / 2 + 0.06))
+          pipe(X, y + 1.34, Z, 0.035, 2.42, steel)
+          box(X, y + 1.05, Z, rot ? 0.1 : 0.3, 0.08, rot ? 0.3 : 0.1, steel)
+        }
+      }
+      if (rot) {
+        sign(
+          x + 2,
+          y + 1.8,
+          z + d / 2 + 0.065,
+          'ВК–0' + (level + 3),
+          1.25,
+          0.53,
+        )
+        for (let k = -2.85; k < 2.9; k += 0.23)
+          box(x + k, y + 1.33, z + d / 2 + 0.019, 0.049, 2.38, 0.047, m)
+      }
+    }
+    container(-7, 10, true, blue)
+    container(-7, 10, true, iron, 1)
+    lamp(-4.75, 2.66, 11.65, true)
+    container(6, 7, false, red)
+    container(10, 14, true, iron)
+    container(-10, 0, false, red)
+    container(-4, -6, false, iron)
+    container(9, -9, true, blue)
+    container(9, -9, true, red, 1)
+    container(-9, -16, true, blue)
+    container(2, -16, false, red)
+    function barrier(x, z, w, h = 1.12) {
+      const n = Math.ceil(w / 2)
+      for (let i = 0; i < n; i++)
+        prop(
+          scene,
+          'concrete_road_barrier_02',
+          x - w / 2 + (w / n) * (i + 0.5),
+          0,
+          z,
+          w / n,
+          h,
+          0.78,
+        )
+      bounds.push(
+        new T.Box3(
+          new V(x - w / 2, 0, z - 0.39),
+          new V(x + w / 2, h, z + 0.39),
+        ),
+      )
+    }
+    barrier(1, 12, 4)
+    barrier(-11, 16, 4)
+    barrier(-4, 3, 4)
+    barrier(3, -3, 4, 1.75)
+    barrier(12, 1, 5)
+    barrier(-12, -9, 3)
+    barrier(-2, -12, 4)
+    barrier(9, -16, 3)
+    for (let [x, z] of [
+      [-13, 6],
+      [9, 6],
+      [0, -7],
+      [-8, -5],
+      [6, -13],
+      [-5, 16],
+    ]) {
+      for (let j = 0; j < 3; j++) {
+        let X = x + j * 0.69
+        prop(scene, 'barrel_03', X, 0, z, 0.66, 1, 0.66, rand() * 6)
+      }
+      bounds.push(
+        new T.Box3(new V(x - 0.34, 0, z - 0.34), new V(x + 1.73, 1, z + 0.34)),
+      )
+    }
+    for (let i = 0; i < 440; i++) {
+      let r = 0.015 + rand() ** 3 * 0.17
+      bake(
+        new T.BoxGeometry(r, 0.4 * r, r * 1.8).rotateY(rand() * 6),
+        steel,
+        rand() * 31 - 15.5,
+        0.03,
+        rand() * 43 - 21,
+      )
+    }
+    for (let i = -20; i <= 20; i += 4)
+      for (let x of [-1.9, 1.9]) box(x, 0.002, i, 0.09, 0.004, 2, yellow)
+  }
+  for (let [m, b] of batches) {
+    let g = new T.BufferGeometry()
+    for (let [attr, a, n] of [
+      ['position', b.p, 3],
+      ['normal', b.n, 3],
+      ['uv', b.uv, 2],
+      ['color', b.c, 3],
+    ])
+      g.setAttribute(attr, new T.Float32BufferAttribute(a, n))
+    g.setIndex(b.idx)
+    m.vertexColors = true
+    let mesh = new T.Mesh(g, m)
+    if (
+      [red, blue, steel, iron, rust, yellow].includes(m) ||
+      m.name === 'scrap'
+    )
+      mesh.userData.surface = 'metal'
+    mesh.castShadow = mesh.receiveShadow = true
+    scene.add(mesh)
+  }
+  // Soft contact shadows
+  const shade = paint((c) => {
+    for (let j = 0; j < 32; j++) {
+      c.fillStyle = '#0000000b'
+      c.fillRect(j, j, 256 - 2 * j, 256 - 2 * j)
+    }
+  })
+  const sm = new T.MeshBasicMaterial({
+    map: shade,
+    transparent: true,
+    depthWrite: false,
+  })
+  for (let b of bounds) {
+    const o = new T.Mesh(
+      new T.PlaneGeometry(
+        (b.max.x - b.min.x) * 1.24 + 0.55,
+        (b.max.z - b.min.z) * 1.24 + 0.55,
+      ),
+      sm,
+    )
+    b.getCenter(o.position)
+    o.position.y = 0.009
+    o.rotation.x = -Math.PI / 2
+    scene.add(o)
+  }
+  const drops = new Float32Array(1800 * 6),
+    rainGeo = new T.BufferGeometry()
+  for (let i = 0; i < drops.length; i += 6) {
+    drops[i] = rand() * 32 - 16
+    drops[i + 1] = rand() * 12
+    drops[i + 2] = rand() * 44 - 22
+    drops[i + 3] = drops[i] - 0.035
+    drops[i + 4] = drops[i + 1] + 0.3
+    drops[i + 5] = drops[i + 2]
+  }
+  rainGeo.setAttribute('position', new T.BufferAttribute(drops, 3))
+  let rain = new T.LineSegments(
+    rainGeo,
+    new T.LineBasicMaterial({
+      color: 0xd9e8ff,
+      transparent: true,
+      opacity: 0.079,
+      depthWrite: false,
+    }),
+  )
+  const dust = new T.Group()
+  if (!inside) scene.add(rain)
+  else {
+    const points = []
+    for (let j = 0; j < 1090; j++)
+      points.push(rand() * 30 - 15, rand() * 4.6, rand() * 42 - 21)
+    const specks = new T.BufferGeometry()
+    specks.setAttribute('position', new T.Float32BufferAttribute(points, 3))
+    dust.add(
+      new T.Points(
+        specks,
+        new T.PointsMaterial({
+          color: 0xfff6de,
+          transparent: true,
+          opacity: 0.112,
+          depthWrite: false,
+          size: 0.006,
+        }),
+      ),
+    )
+    scene.add(dust)
+  }
+  return {
+    bounds,
+    ground,
+    rain,
+    reflection,
+    weather(dt) {
+      if (inside) {
+        dust.position.y = 0.12 * Math.sin(performance.now() * 0.00058)
+        dust.position.x = 0.17 * Math.cos(performance.now() * 0.00046)
+        return
+      }
+      for (let i = 1; i < drops.length; i += 6) {
+        drops[i] -= dt * 14
+        if (drops[i] < 0) drops[i] += 12
+        drops[i + 3] = drops[i] + 0.3
+      }
+      rainGeo.attributes.position.needsUpdate = true
+    },
+  }
+}

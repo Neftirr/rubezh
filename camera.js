@@ -1,0 +1,271 @@
+import * as T from './assets/three.module.min.js'
+import { makeYard } from './world.js'
+import { equipment } from './actors.js'
+
+export function rig(config, renderer) {
+  const inside = config.hall
+
+  renderer.autoClear = false
+  renderer.shadowMap.enabled = true
+  renderer.shadowMap.type = T.PCFSoftShadowMap
+  const scene = new T.Scene(),
+    camera = new T.PerspectiveCamera(76, 1, 0.04, 110)
+  const mirror = new T.WebGLRenderTarget(640, 360),
+    refCam = camera.clone()
+  const yard = makeYard(scene, mirror, inside)
+  const arms = new T.Scene(),
+    eye = new T.PerspectiveCamera(65, 1, 0.009, 3),
+    weapon = new T.Group()
+  arms.environment = scene.environment
+  arms.environmentIntensity = 1
+  const key = new T.DirectionalLight(0xd7e9ff, 2.4)
+  key.position.set(-1, 4, 1)
+  arms.add(weapon, new T.HemisphereLight(0xdde8ff, 0xa19a8c, 1.05), key)
+  const rimLight = new T.DirectionalLight(0xffedce, 1.35)
+  rimLight.position.set(1, 1.35, -1.7)
+  arms.add(rimLight)
+  const guns = equipment(weapon)
+  const burst = new T.PointLight(0xff9b54, 0, 4)
+  const lamp = new T.SpotLight(0xfff6df, 0, 32, 0.39, 0.78, 1.3)
+  scene.add(burst, lamp, lamp.target)
+  const screen = new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType })
+  if (!renderer.extensions.has('EXT_color_buffer_float'))
+    screen.texture.type = T.UnsignedByteType
+  screen.depthTexture = new T.DepthTexture(1, 1)
+  const quad = new T.Scene(),
+    ortho = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)
+  // The world depth is still intact here. Evaluate contact occlusion before
+  // drawing the arms with their own near plane.
+  const ao = new T.WebGLRenderTarget(1, 1, { depthBuffer: false })
+  const occluders = new T.Scene()
+  const occlusionUniforms = {
+    depth: { value: screen.depthTexture },
+    viewScale: { value: new T.Vector2() },
+  }
+  occluders.add(
+    new T.Mesh(
+      new T.PlaneGeometry(2, 2),
+      new T.ShaderMaterial({
+        uniforms: occlusionUniforms,
+        vertexShader:
+          'varying vec2 v;void main(){v=uv;gl_Position=vec4(position.xy,0.,1.);}',
+        fragmentShader: `
+    varying vec2 v;
+    uniform sampler2D depth;
+    uniform vec2 viewScale;
+    vec3 positionAt(vec2 uv){
+     float d=4.4/(110.-texture2D(depth,uv).r*109.96);
+     return vec3((uv-.5)*viewScale,-1.)*d;
+    }
+    void main(){
+     vec3 center=positionAt(v);
+     vec3 n=normalize(cross(dFdx(center),dFdy(center)));
+     float total=0.;
+     float angle=6.28*fract(52.982*fract(dot(vec2(.06711,.005837),gl_FragCoord.xy)));
+     for(int i=0;i<14;i++){
+      float k=float(i);
+      vec2 uv=v+vec2(cos(angle),sin(angle))*(.044+.0034*k*k)/(-center.z*viewScale);
+      vec3 delta=positionAt(uv)-center;
+      float d=max(.001,length(delta));
+      total+=max(dot(n,delta)/d-.088,0.)*(1.-smoothstep(.05,.81,d));
+      angle+=2.39996;
+     }
+     gl_FragColor=vec4(vec3(clamp(1.-total*.214,.28,1.)),1.);
+    }`,
+      }),
+    ),
+  )
+  const uniforms = {
+    contact: { value: ao.texture },
+    aoStep: { value: new T.Vector2() },
+    useAO: { value: 0 },
+    frame: { value: screen.texture },
+    depthView: { value: screen.depthTexture },
+    movement: { value: new T.Vector2() },
+    exposure: { value: 1 },
+
+    clock: { value: 0 },
+    lens: { value: 1 },
+    aspect: { value: 1 },
+    dotEnabled: { value: 0 },
+    reticle: { value: new T.Vector2() },
+  }
+  quad.add(
+    new T.Mesh(
+      new T.PlaneGeometry(2, 2),
+      new T.ShaderMaterial({
+        uniforms,
+        vertexShader:
+          'varying vec2 v;void main(){v=uv;gl_Position=vec4(position.xy,0.,1.);}',
+        fragmentShader: `
+  varying vec2 v;
+  uniform sampler2D frame,depthView,contact;uniform vec2 aoStep;uniform float useAO;
+  uniform float clock,lens,aspect,dotEnabled;
+  uniform vec2 reticle,movement;uniform float exposure;
+  float noise(vec2 p){return fract(52.982*fract(dot(vec2(.06711,.005837),p)));}
+  void main(){
+   vec2 p=v-.5;
+   vec2 optical=p*vec2(1.,.76);
+   float r=dot(optical,optical);
+   float edge=smoothstep(.047,.326,r);
+   vec2 q=.5+p*(1.+lens*(r*.54-.187));
+   vec2 shift=(q-.5)*edge*.018*lens;
+   float z=texture2D(depthView,q).x;
+   float range=.027/(3.-z*2.991);
+   float defocus=1.-smoothstep(.10,.39,range);
+   vec2 blur=vec2(1./aspect,1.)*lens*(edge*edge*.007+defocus*.012+.00087);
+   vec3 col=vec3(0.);
+   for(int i=0;i<7;i++){
+    float f=float(i);
+    vec2 sampleUV=q+blur*sqrt(f/7.)*vec2(sin(f*2.399),cos(f*2.399))+movement*lens*(f/6.-.5);
+    col.r+=texture2D(frame,sampleUV+shift).r;
+    col.g+=texture2D(frame,sampleUV).g;
+    col.b+=texture2D(frame,sampleUV-shift).b;
+   }
+   col*=vec3(1.,1.02,1.07)*exposure/7.;
+   if(useAO>.5 && z>.99999){
+    float visibility=texture2D(contact,q).r*2.;
+    visibility+=texture2D(contact,q+aoStep).r+texture2D(contact,q-aoStep).r;
+    visibility+=texture2D(contact,q+vec2(aoStep.x,-aoStep.y)).r+texture2D(contact,q+vec2(-aoStep.x,aoStep.y)).r;
+    col*=visibility/6.;
+   }
+   float bloom=0.;
+   for(int i=0;i<6;i++){
+    float a=float(i)*1.047;
+    vec2 at=q+vec2(cos(a)/aspect,sin(a))*.013;
+    bloom+=max(texture2D(frame,at).g-1.15,0.);
+   }
+   col+=lens*min(.24,bloom*.008);
+   col=col*(2.51*col+.03)/(col*(2.43*col+.59)+.14);
+   float lum=dot(col,vec3(.21,.72,.07));
+   col=mix(vec3(lum),col,.74);
+   col*=mix(vec3(.86,.95,1.04),vec3(1.035,1.01,.966),smoothstep(.06,.68,lum));
+   col+=vec3(.002,.003,.004);
+   vec3 rim=smoothstep(vec3(.268,.262,.256),vec3(.309,.304,.298),vec3(r));
+   col*=1.-lens*(.27*edge+.73*rim);
+   gl_FragColor=vec4(col,1.);
+   #include <colorspace_fragment>
+   gl_FragColor.rgb+=lens*(noise(gl_FragCoord.xy+fract(clock)*237.)-.5)*.042;
+   if(dotEnabled>.5 && length((q-reticle)*vec2(aspect,1.))<.0026)gl_FragColor.rgb=vec3(1.);
+  }`,
+      }),
+    ),
+  )
+
+  function size() {
+    const ratio =
+      (Math.min(devicePixelRatio, 1920 / innerWidth, 1080 / innerHeight) *
+        config.quality) /
+      100
+    renderer.setSize(innerWidth, innerHeight, false)
+    screen.setSize(
+      Math.round(innerWidth * ratio),
+      Math.round(innerHeight * ratio),
+    )
+    ao.setSize(Math.ceil(screen.width * 0.58), Math.ceil(screen.height * 0.58))
+    uniforms.aoStep.value.set(1 / ao.width, 1 / ao.height)
+    mirror.setSize(
+      Math.ceil(screen.width * 0.45),
+      Math.ceil(screen.height * 0.45),
+    )
+    uniforms.aspect.value =
+      eye.aspect =
+      camera.aspect =
+        innerWidth / innerHeight
+    eye.updateProjectionMatrix()
+    camera.updateProjectionMatrix()
+  }
+  size()
+  window.addEventListener('resize', size)
+  let adapted = 1,
+    last = 0
+  function render(t, aim, reticle, dx, dy) {
+    const dt = Math.max(0.001, t - last)
+    last = t
+    uniforms.movement.value.set(dx * 0.048, dy * 0.069)
+    const { x, z } = camera.position
+    let day = inside ? 0 : 1
+    if (inside) {
+      for (const [u, v] of [
+        [-4, 16],
+        [-4, 8],
+        [4, 0],
+        [-12, -12],
+        [4, -20],
+        [12, 4],
+      ]) {
+        day = Math.max(
+          day,
+          (1 - T.MathUtils.smoothstep(Math.abs(x - u - 1.8), 3.7, 4.4)) *
+            (1 - T.MathUtils.smoothstep(Math.abs(z - v + 2.2), 1.7, 2.4)),
+        )
+      }
+    }
+    adapted = T.MathUtils.damp(
+      adapted,
+      inside ? 2.29 - day * 0.94 : 1.42,
+      3.8,
+      dt,
+    )
+    uniforms.exposure.value = adapted
+    key.intensity = inside ? 0.41 + day * 2.35 : 1.67
+    arms.environmentIntensity = inside ? 0.24 + day * 0.61 : 0.74
+    const keyAngle = camera.rotation.y - 0.6
+    key.position.set(Math.sin(keyAngle) * 2, 2, Math.cos(keyAngle) * 2)
+    rimLight.position.set(-Math.sin(keyAngle), 1, -Math.cos(keyAngle))
+    rimLight.intensity =
+      (inside ? 0.95 + day * 2.17 : 1.55) + burst.intensity * 0.116
+    uniforms.clock.value = t
+    uniforms.lens.value = +config.lens
+    uniforms.dotEnabled.value = +(config.dot && aim < 0.7)
+    uniforms.reticle.value.copy(reticle)
+    const { ground, rain, reflection } = yard
+    reflection.value = !inside && config.quality >= 70 ? 1 : 0
+    if (reflection.value) {
+      refCam.copy(camera)
+      refCam.position.y *= -1
+      refCam.rotation.set(
+        -camera.rotation.x,
+        camera.rotation.y,
+        -camera.rotation.z,
+        'YXZ',
+      )
+      ground.visible = rain.visible = false
+      renderer.setRenderTarget(mirror)
+      renderer.clear()
+      renderer.render(scene, refCam)
+      ground.visible = rain.visible = true
+      renderer.shadowMap.autoUpdate = false
+    }
+    renderer.setRenderTarget(screen)
+    renderer.clear()
+    renderer.render(scene, camera)
+    renderer.shadowMap.autoUpdate = true
+    uniforms.useAO.value = +(config.quality >= 80)
+    if (uniforms.useAO.value) {
+      const h = 2 * Math.tan((camera.fov * Math.PI) / 360)
+      occlusionUniforms.viewScale.value.set(h * camera.aspect, h)
+      renderer.setRenderTarget(ao)
+      renderer.render(occluders, ortho)
+      renderer.setRenderTarget(screen)
+    }
+    renderer.clearDepth()
+    renderer.render(arms, eye)
+    renderer.setRenderTarget(null)
+    renderer.clear()
+    renderer.render(quad, ortho)
+  }
+  return {
+    scene,
+    camera,
+    eye,
+    weapon,
+    guns,
+    burst,
+    lamp,
+    yard,
+    size,
+    render,
+    canvas: renderer.domElement,
+  }
+}

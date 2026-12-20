@@ -1,0 +1,372 @@
+import * as T from './assets/three.module.min.js'
+import { prop } from './models.js'
+import { paint, glow } from './world.js'
+const V = T.Vector3
+export function hall({
+  scene,
+  bounds,
+  box,
+  bake,
+  pipe,
+  wire,
+  surface,
+  rand,
+  brick,
+  concrete,
+  steel,
+  rust,
+}) {
+  const plaster = surface('damaged_plaster', 0xd6cfc3),
+    painted = surface('damaged_plaster', 0xd8e7ff)
+  const scrap = surface('rusty_painted_metal', 0x726857, 0.62, 0.22)
+  scrap.name = 'scrap'
+  const slabs = surface('concrete_debris', 0xb7af9c)
+  // The wall texture repeats at brick scale. A second, much larger layer
+  // follows the room, with damp staining at sills and along the roofline.
+  for (const mat of [plaster, painted]) {
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.stain = { value: slabs.map }
+      shader.vertexShader =
+        'varying vec3 yardPos; varying vec3 yardNorm;\n' +
+        shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\nyardPos=position;yardNorm=normal;',
+        )
+      shader.fragmentShader =
+        'varying vec3 yardPos;varying vec3 yardNorm;uniform sampler2D stain;\n' +
+        shader.fragmentShader.replace(
+          '#include <map_fragment>',
+          `
+     #include <map_fragment>
+     float u=abs(yardNorm.x)>.7?yardPos.z:yardPos.x;
+     float y=yardPos.y;
+     float gr=texture2D(stain,vec2(u,y)*.15).r;
+     float run=texture2D(stain,vec2(u*.55,y*.016)).r;
+     float leak=1.-smoothstep(.2,1.3,4.4-y-2.8*run+.31*gr);
+     float foot=1.-smoothstep(.12,1.1,y-.75*gr);
+     float grime=clamp(foot*.61+leak*.52+(.24-gr)*1.32,0.,.85);
+     diffuseColor.rgb*=mix(vec3(1.),vec3(.18,.16,.13),grime);
+     `,
+        )
+    }
+  }
+  const dark = new T.MeshStandardMaterial({ color: 0x28251e })
+  const block = (x, z, w, h, d) =>
+    bounds.push(
+      new T.Box3(
+        new V(x - w / 2, 0, z - d / 2),
+        new V(x + w / 2, h, z + d / 2),
+      ),
+    )
+  function wall(x, z, w, d, m = plaster, h = 4.8) {
+    box(x, h / 2, z, w, h, d, m, true, 3.8)
+    box(x, 0.082, z, w + 0.036, 0.165, d + 0.036, concrete)
+    if (h > 4) box(x, 4.49, z, w + 0.14, 0.51, d + 0.14, concrete)
+  }
+  function cross(z, doors, m) {
+    let start = -16
+    for (let x of doors) {
+      wall((start + x - 1.11) / 2, z, x - 1.11 - start, 0.54, m)
+      for (let s of [-1, 1]) {
+        box(x + 1.09 * s, 1.42, z, 0.136, 2.84, 0.646, scrap)
+        for (let i = 0; i < 3; i++)
+          pipe(x + 1.048 * s, 0.35 + i * 1.04, z + 0.29, 0.037, 0.14, rust)
+      }
+      box(x, 3.8, z, 2.24, 2, 0.54, m)
+      box(x, 2.81, z, 2.31, 0.13, 0.644, scrap)
+      box(x, 0.029, z, 2.23, 0.058, 0.626, steel)
+      start = x + 1.11
+    }
+    wall((start + 16) / 2, z, 16 - start, 0.54, m)
+  }
+  for (let [x, z, r] of [
+    [-2, 16, 14],
+    [-1, 8, 11],
+    [4, 0, 10],
+    [-12, -12, 9],
+    [4, -20, 11],
+    [12, 4, 8],
+  ]) {
+    const bounce = new T.PointLight(0xffefd8, r, 9, 1.66)
+    bounce.position.set(x, 3.5, z)
+    scene.add(bounce)
+  }
+  // Daylight through stripped clerestories
+  for (let side of [-1, 1]) {
+    let x = side * 16
+    wall(0, side * 22, 33, 0.52, painted)
+    wall(x, 0, 0.53, 44, brick, 1.1)
+    box(x, 4.27, 0, 0.57, 1.09, 44, concrete)
+    for (let i = -22; i <= 22; i += 4) {
+      wall(x, i, 0.76, 0.76, plaster)
+      for (let k = 1; k < 4; k++) box(x, 2.41, i + k, 0.09, 2.62, 0.052, rust)
+      box(x, 2.89, i + 2, 0.06, 0.058, 4, rust)
+      box(x, 1.12, i + 2, 0.83, 0.11, 4, concrete)
+    }
+    for (let i = -21; i <= 21; i += 7) {
+      box(x * 1.63, 3.4, i, 3, 7, 6.99, brick)
+      for (let k = -2; k <= 2; k++)
+        box(x * 1.63 - side * 1.55, 3.5, i + k, 0.13, 2, 0.84, steel)
+    }
+  }
+  cross(
+    14,
+    [0, 9, -10].sort((a, b) => a - b),
+    painted,
+  )
+  cross(-2, [-11, -2, 6, 12], plaster)
+  cross(-15, [-9, 1, 9], painted)
+  for (let [x, z, len] of [
+    [-5, 18, 8],
+    [6, 17, 6],
+    [-8, 8, 7],
+    [4, 9, 10],
+    [9, 1, 6],
+    [-6, -8, 8],
+    [3, -11, 8],
+    [6, -19, 6],
+  ]) {
+    wall(x, z, 0.49, len, rand() > 0.5 ? painted : plaster)
+    pipe(x - 0.37, 2.34, z + len / 2 - 0.2, 0.071, 4.68)
+  }
+  // Loose cables, conduit clips and switch boxes in the entry bay
+  for (let x of [-4.54, 4.52]) {
+    pipe(x, 2.1, 14.37, 0.043, 4.2, scrap)
+    pipe(x - 0.13, 2.1, 14.37, 0.017, 4.2, rust)
+    for (let y of [0.56, 1.68, 3.8])
+      box(x - 0.056, y, 14.37, 0.26, 0.039, 0.127, steel)
+    box(x - 0.04, 2.47, 14.46, 0.46, 0.59, 0.19, scrap)
+    box(x - 0.04, 2.5, 14.55, 0.405, 0.51, 0.04, steel)
+    for (let j = 0; j < 5; j++)
+      box(x - 0.04, 2.62 - 0.033 * j, 14.579, 0.255, 0.014, 0.025, dark)
+  }
+  for (let h of [3.38, 3.51]) {
+    pipe(0.002, h, 14.39, 0.046, 10.22, rust, 'x')
+    for (let x = -4; x < 5; x += 1.3)
+      pipe(x, h, 14.39, 0.061, 0.041, steel, 'x')
+  }
+  wire(-4.52, 3.38, 14.41, -1.15, 3.42, 14.43, 1.21)
+  wire(-4.52, 3.38, 14.41, -1.15, 3.42, 14.43, 0.95)
+  // Alternating roof slabs and broken skylights
+  for (let z = -20; z <= 20; z += 4) {
+    box(0, 4.47, z, 32, 0.52, 0.33, concrete)
+    for (let x of [-12, -4, 4, 12]) {
+      if (
+        (z === 16 && x === -4) ||
+        (z === 8 && x === -4) ||
+        (z === 0 && x === 4) ||
+        (z === -12 && x === -12) ||
+        (z === -20 && x === 4) ||
+        (z === 4 && x === 12)
+      ) {
+        for (let i = -3; i <= 3; i++)
+          box(x + i, 4.82, z + 0.01, 0.06, 0.13, 4, steel)
+        box(x, 4.85, z + 0.73, 8, 0.08, 0.063, steel)
+        continue
+      }
+      box(x, 4.9, z, 8, 0.22, 4, plaster)
+    }
+  }
+  for (let x of [-13, -5, 3, 11]) {
+    for (let z of [11, 3, -6, -12]) {
+      wall(x, z, 0.62, 0.62, concrete)
+      box(x, 4.1, z, 0.9, 0.42, 0.9, concrete)
+      pipe(x + 0.41, 2.18, z, 0.048, 4.36, rust)
+    }
+    for (let a of [0, 0.28]) pipe(x + a, 3.96, 0, 0.095, 44, rust, 'z')
+    wire(x, 4, 14, x + 1.22, 4, -2, 1.33 + rand() * 2.2)
+  }
+  for (let z of [-17, -10, -4, 1, 8, 16]) {
+    wire(-16, 4.15, z, 16, 4.3, z + 2, 1.2 + rand() * 2.7)
+    wire(-16, 4.15, z, 16, 4.3, z + 2, 1.8 + rand() * 2.7)
+  }
+  // Damaged conveyor trench and sleepers
+  for (let x of [-1.12, 1.12]) {
+    box(x, 0.012, 6, 0.067, 0.039, 15, rust)
+    for (let i = 0; i < 20; i++)
+      box(x, 0.017, i * 0.75 - 0.96, 0.33, 0.041, 0.134, scrap)
+  }
+  function stacked(x, z, count, angle) {
+    for (let i = 0; i < count; i++)
+      prop(
+        scene,
+        'wooden_military_crate',
+        x,
+        0.46 * i,
+        z,
+        1.32,
+        0.46,
+        0.66,
+        angle + rand() * 0.1,
+      )
+    block(x, z, 1.32, count * 0.46, 0.7)
+  }
+  stacked(-2.28, 15.2, 3, 0.075)
+  stacked(-3.76, 15.1, 2, -0.12)
+  stacked(2.6, 6, 2, -0.22)
+  stacked(-7, -5, 3, 0.1)
+  stacked(8, -11, 2, 0.14)
+  for (let [x, z] of [
+    [-12, 7],
+    [8, -6],
+    [-4, -19],
+  ]) {
+    prop(scene, 'covered_car', x, 0, z, 2.02, 1.47, 4.4, 0.032)
+    block(x, z, 2.02, 1.47, 4.4)
+  }
+  for (let [x, z] of [
+    [3, 15.4],
+    [-3.4, 6],
+    [-10, -11],
+    [13, 10],
+    [0, -9],
+    [11, -17],
+  ]) {
+    for (let i = 0; i < 2; i++)
+      prop(
+        scene,
+        'barrel_03',
+        x + i * 0.73,
+        0,
+        z + i * 0.24,
+        0.66,
+        0.97,
+        0.66,
+        rand() * 6,
+      )
+    block(x + 0.36, z + 0.12, 1.4, 0.97, 0.92)
+  }
+  for (let [x, z] of [
+    [-2.8, 14.8],
+    [5.3, 17],
+    [-5, 7],
+    [7, 6],
+    [-8, 0],
+    [4, -6],
+    [10, -12],
+  ]) {
+    for (let i = 0; i < 3; i++)
+      prop(
+        scene,
+        'trashbag',
+        x + rand(),
+        0,
+        z + rand(),
+        0.5,
+        0.51,
+        0.5,
+        rand() * 6,
+      )
+  }
+  for (let [x, z] of [
+    [-4, 9],
+    [7, 8],
+    [6, -10],
+    [-8, -12],
+  ])
+    prop(scene, 'grass_medium_01', x, 0, z, 2.7, 0.45, 1.4, rand() * 6)
+  // Spray-painted wall graphics, faded numbers and mineral runs
+  const marks = ['04', 'БЛОК  /  2', '←', '12', 'ЦЕХ', '06']
+  function stencil(x, z, w, n, tag) {
+    let map = paint(
+      (c, W, H) => {
+        c.font = '900 184px Arial'
+        c.textAlign = 'center'
+        if (tag) {
+          c.transform(1, -0.12, -0.23, 1, 46, 16)
+          c.lineJoin = 'round'
+          for (let [width, color] of [
+            [27, '#edebe2'],
+            [20, '#131413'],
+            [7, '#c85726'],
+          ]) {
+            c.lineWidth = width
+            c.strokeStyle = color
+            c.strokeText('ЗАРЯ', 250, 201, 446)
+          }
+          c.fillStyle = '#be4c1e'
+          c.fillText('ЗАРЯ', 250, 201, 446)
+        } else {
+          c.fillStyle = n % 2 ? '#211e1a' : '#962e18'
+          c.fillText(marks[n], 256, 194, 449)
+        }
+        c.globalCompositeOperation = 'destination-out'
+        for (let i = 0; i < 18000; i++) {
+          c.fillStyle = 'rgba(0,0,0,' + rand() + ')'
+          c.fillRect(rand() * W, rand() * H, rand() * 5, rand() * 4)
+        }
+      },
+      512,
+      256,
+    )
+    let m = new T.MeshStandardMaterial({
+      map,
+      transparent: true,
+      opacity: 0.8,
+      depthWrite: false,
+    })
+    let o = new T.Mesh(new T.PlaneGeometry(w, w / 2), m)
+    o.position.set(x, 1.85, z + 0.279)
+    scene.add(o)
+  }
+  stencil(2.95, 14, 2.56, 0)
+  stencil(-3.21, 14, 3.1, 0, true)
+  stencil(1.65, -2, 4.9, 1, false)
+  stencil(-5.4, -2, 2.42, 2)
+  stencil(-3, -15, 3.45, 4)
+  stencil(11, -15, 2.4, 3)
+  for (let i = 0; i < 1700; i++) {
+    const z = rand() * 42 - 21,
+      x = rand() * 30 - 15,
+      r = 0.017 + rand() ** 5 * 0.158
+    const g = new T.OctahedronGeometry(r)
+      .scale(1, 0.26 + rand() * 0.42, rand() + 0.48)
+      .rotateY(rand() * 6)
+    g.setIndex(Array.from({ length: g.attributes.position.count }, (_, i) => i))
+    bake(g, i % 3 ? slabs : brick, x, -r * 0.076, z)
+  }
+  for (let i = 0; i < 85; i++) {
+    let g = new T.BoxGeometry(
+      0.036 + rand() * 0.096,
+      0.025,
+      rand() * 0.74 + 0.15,
+    )
+    bake(
+      g.rotateY(rand() * 6),
+      i % 2 ? rust : scrap,
+      rand() * 30 - 15,
+      0.023,
+      rand() * 42 - 21,
+    )
+  }
+  for (let i = 0; i < 970; i++) {
+    const z = [14, -2, -15][i % 3] + (rand() - 0.5) * 2.34,
+      x = rand() * 31 - 15.5,
+      r = 0.04 + rand() ** 3 * 0.205
+    if (Math.abs(x) < 1.12) continue
+    let g = new T.DodecahedronGeometry(r * 1.14)
+      .scale(0.7, 0.47, 1.04)
+      .rotateY(rand() * 6)
+    g.setIndex(Array.from({ length: g.attributes.position.count }, (_, i) => i))
+    bake(g, i % 4 ? concrete : brick, x, 0.008, z)
+  }
+  // Broad contact darkening around structural edges
+  let shade = new T.MeshBasicMaterial({
+    map: glow,
+    transparent: true,
+    color: 0x080604,
+    opacity: 0.59,
+    depthWrite: false,
+  })
+  for (let b of bounds) {
+    const center = b.getCenter(new V()),
+      sz = b.getSize(new V())
+    const o = new T.Mesh(
+      new T.PlaneGeometry(sz.x * 1.8 + 2, sz.z * 1.8 + 2),
+      shade,
+    )
+    o.position.set(center.x, 0.006, center.z)
+    o.rotation.x = -Math.PI / 2
+    scene.add(o)
+  }
+}
