@@ -1,3 +1,4 @@
+import { roots, industrialDetail } from './setpieces.js'
 import { hallHeight, railYard } from './foundry.js'
 import { floorHeight, elevation } from './valley.js'
 import { winter, grove } from './winter.js'
@@ -146,8 +147,10 @@ export function makeYard(scene, mirror, inside, cfg) {
   if (forest)
     road.onBeforeCompile = (s) => {
       s.uniforms.loam = { value: tex('forest_ground_05') }
+      s.uniforms.silt = { value: tex('mud_forest') }
+      s.uniforms.siltNorm = { value: tex('mud_forest', true) }
       s.fragmentShader =
-        'uniform sampler2D loam;\n' +
+        'uniform sampler2D loam,silt,siltNorm;\n' +
         s.fragmentShader
           .replace(
             '#include <map_fragment>',
@@ -157,8 +160,15 @@ export function makeYard(scene, mirror, inside, cfg) {
       float trench=texture2D(map,vMapUv*.21).r;
       float wetMud=1.-smoothstep(.044,.144,trench+.044*duff.g);
       diffuseColor.rgb=mix(diffuseColor.rgb,duff*vec3(.69,.58,.46),.42);
-      diffuseColor.rgb*=1.13-.69*wetMud;
+      vec2 bankUv=mat2(.91,-.41,.41,.91)*vMapUv*1.17;
+      vec3 soaked=texture2D(silt,bankUv).rgb;
+      float mudMix=.18+.49*wetMud;
+      diffuseColor.rgb=mix(diffuseColor.rgb,soaked*.82,mudMix)*(1.12-.63*wetMud);
     `,
+          )
+          .replace(
+            '#include <normal_fragment_maps>',
+            '#include <normal_fragment_maps>\n vec3 mudN=texture2D(siltNorm,bankUv).xyz*2.-1.;mudN.xy=mat2(.91,.41,-.41,.91)*mudN.xy;normal=normalize(mix(normal,tbn*mudN,mudMix*(1.-cover)));',
           )
           .replace(
             '#include <roughnessmap_fragment>',
@@ -167,20 +177,26 @@ export function makeYard(scene, mirror, inside, cfg) {
     }
   if (inside)
     road.onBeforeCompile = (s) => {
-      s.fragmentShader = s.fragmentShader.replace(
-        '#include <map_fragment>',
-        `
+      s.uniforms.shale = { value: tex('rubble') }
+      s.fragmentShader =
+        'uniform sampler2D shale;\n' +
+        s.fragmentShader.replace(
+          '#include <map_fragment>',
+          `
       #include <map_fragment>
       vec3 patchColor=texture2D(map,vMapUv*.41+vec2(.303,.143)).rgb;
       float dust=smoothstep(.03,.31,patchColor.r);
-      diffuseColor.rgb*=mix(vec3(.18,.145,.12),vec3(.99),dust);
+      vec3 pieces=texture2D(shale,vMapUv*2.35).rgb;
+      diffuseColor.rgb=mix(diffuseColor.rgb,pieces*.72,smoothstep(.15,.43,patchColor.g)*.55);
+      diffuseColor.rgb*=mix(vec3(.38,.35,.32),vec3(1.13),dust);
     `,
-      )
+        )
     }
   // Reflect the yard through irregular shallow puddles on the asphalt.
   const reflection = { value: 1 }
   if (!inside && !forest)
     road.onBeforeCompile = (s) => {
+      s.uniforms.crushed = { value: tex('rubble') }
       s.uniforms.reflected = { value: mirror.texture }
       s.uniforms.wet = reflection
       s.vertexShader =
@@ -190,10 +206,12 @@ export function makeYard(scene, mirror, inside, cfg) {
           '#include <project_vertex>\nproj=gl_Position;',
         )
       s.fragmentShader =
-        'varying vec4 proj; uniform sampler2D reflected;uniform float wet;\n' +
+        'varying vec4 proj; uniform sampler2D reflected,crushed;uniform float wet;\n' +
         s.fragmentShader.replace(
           '#include <opaque_fragment>',
           `
+   float scree=smoothstep(.13,.41,texture2D(map,vMapUv*.219).g);
+   outgoingLight*=mix(vec3(1.),.66+texture2D(crushed,vMapUv*2.67).rgb,scree*.72*(1.-cover));
    vec2 st=proj.xy/proj.w*.5+.5;
    vec2 bump=texture2D(normalMap,vMapUv).xy-.5;
    float mask=texture2D(map,vMapUv*.41).r;
@@ -593,6 +611,9 @@ export function makeYard(scene, mirror, inside, cfg) {
       )
     }
   }
+  if (forest) roots(scene)
+  else
+    industrialDetail({ scene, bake, surface, inside, box, pipe, rust, bounds })
   // Small wind drifts collect at the foot of obstacles, with eroded edges.
   const frost = { value: 0 }
   const bank = surface('snow_02', 0xb9c9dd)

@@ -132,7 +132,22 @@ export function game(cfg, end, renderer) {
     roughness: 0.27,
   })
   const chip = new T.MeshBasicMaterial({ color: 0xd4c7b5 })
-  const casing = new T.CylinderGeometry(0.008, 0.008, 0.036, 10),
+  const casing = new T.LatheGeometry(
+      [
+        [0, -0.013],
+        [0.0047, -0.013],
+        [0.0053, -0.0125],
+        [0.0053, -0.0114],
+        [0.0043, -0.0111],
+        [0.0051, -0.01],
+        [0.0049, 0.012],
+        [0.0047, 0.013],
+        [0.0042, 0.013],
+        [0.0042, -0.01],
+        [0, -0.01],
+      ].map(([x, y]) => new T.Vector2(x, y)),
+      18,
+    ),
     debris = new T.TetrahedronGeometry(0.021)
   const fragments = Array.from({ length: 80 }, () => {
     const obj = new T.Mesh(casing, brass)
@@ -145,7 +160,9 @@ export function game(cfg, end, renderer) {
     f.obj.geometry = shell ? casing : debris
     f.obj.material = shell ? brass : chip
     f.age = shell ? 3 : 0.27
+    f.obj.scale.y = shell ? (pistol ? 0.72 : 1.26) : 1
     f.v.copy(velocity)
+    f.obj.rotation.set(random(), random() * 3, random() * 2)
     f.obj.position.copy(pos)
     f.obj.visible = true
   }
@@ -293,6 +310,8 @@ export function game(cfg, end, renderer) {
         rest: 1,
         duck: 0,
         stagger: 0,
+        shy: 0,
+        hobble: 0,
         rounds: 9 + i,
         rearm: 0,
         side: i % 2 ? 1 : -1,
@@ -391,7 +410,7 @@ export function game(cfg, end, renderer) {
     queued = 0
     lockedShot = pistol && trigger
     ammo--
-    flash = 0.029
+    flash = 0.033
     bang(1, 0, pistol)
     let dir = new V((reticle.x - 0.5) * 2, (reticle.y - 0.5) * 2, 0.5)
       .unproject(camera)
@@ -409,7 +428,8 @@ export function game(cfg, end, renderer) {
     const info = hits.trace(camera.position, dir)
     let d = info?.distance ?? 85,
       victim,
-      damageValue
+      damageValue,
+      zone
     ray.set(camera.position, dir)
     for (const b of bots) {
       if (b.life <= 0) continue
@@ -418,11 +438,16 @@ export function game(cfg, end, renderer) {
         victim = b
         d = result.distance
         damageValue = result.damage
+        zone = result.joint
       }
     }
     const hit = ray.at(d, new V())
     eject(
-      camera.localToWorld(new V(0.105, -0.095, -0.36)),
+      camera.localToWorld(
+        weapon.localToWorld(
+          pistol ? new V(0.025, -0.012, -0.051) : new V(0.029, -0.076, -0.084),
+        ),
+      ),
       new V(1.7 + random(), 1.15 + random(), random()).applyQuaternion(
         camera.quaternion,
       ),
@@ -430,8 +455,18 @@ export function game(cfg, end, renderer) {
     )
     if (victim) {
       victim.life -= damageValue
-      victim.hit()
-      victim.stagger = victim.heavy ? 0.125 : 0.3
+      const local = victim.body.worldToLocal(hit.clone())
+      const side = local.x < 0 ? -1 : 1
+      victim.hit(zone, side)
+      victim.shy = 0.52
+      victim.velocity.addScaledVector(
+        new V(dir.x, 0, dir.z),
+        victim.heavy ? 0.58 : 1.8,
+      )
+      if (zone.includes('Leg')) victim.hobble = victim.heavy ? 0.81 : 1.46
+      hits.dust(hit, dir, zombie)
+      if (zombie) growl(0.28, 0)
+      victim.stagger = victim.heavy ? 0.15 : zone.includes('Leg') ? 0.41 : 0.29
       victim.alert = 8
       victim.dodge = 1.35
       victim.side *= -1
@@ -467,7 +502,32 @@ export function game(cfg, end, renderer) {
     bump += (pistol ? 0.068 : 0.035) * control
     twistV += (random() * 2 - 0.41) * control
     drift += random() * 0.021
-    for (let b of bots) if (b.body.position.distanceTo(player) < 23) b.alert = 8
+    for (const b of bots) {
+      if (b.life <= 0 || b === victim) continue
+      const center = b.body.position.clone()
+      if (center.distanceTo(player) < 23) b.alert = 8
+      center.y += 1.3
+      const closest = ray.closestPointToPoint(center, new V())
+      const gap = closest.distanceTo(center)
+      if (
+        b.shy > 0 ||
+        gap > 1.17 ||
+        closest.distanceTo(camera.position) >= d - 0.04
+      )
+        continue
+      const side =
+        Math.sign(
+          (center.x - closest.x) * dir.z - (center.z - closest.z) * dir.x,
+        ) || 1
+      b.hit('near', side)
+      b.shy = 0.71
+      b.alert = 8
+      if (!zombie) {
+        b.dodge = 0.84
+        b.side = side
+        b.wait = Math.max(0.27, b.wait)
+      }
+    }
   }
   // A shared breadth-first distance field guides patrols around containers.
   const dirs = [
@@ -537,11 +597,13 @@ export function game(cfg, end, renderer) {
         }
         if (b.reroute && dist > 2) seen = false
       }
+      b.shy = Math.max(0, b.shy - dt)
+      b.hobble = Math.max(0, b.hobble - dt)
       b.wait -= dt
       b.stagger = Math.max(0, b.stagger - dt)
       b.rearm = Math.max(0, b.rearm - dt)
       b.rest = damp(b.rest, !seen || b.rearm > 0 ? 1 : 0, 10, dt)
-      b.duck = damp(b.duck, b.stagger || b.rearm ? 1 : 0, 9, dt)
+      b.duck = damp(b.duck, b.stagger || b.rearm || b.shy > 0.39 ? 1 : 0, 9, dt)
       b.alert -= dt
       b.dodge = Math.max(0, b.dodge - dt)
       if (seen) {
@@ -698,7 +760,11 @@ export function game(cfg, end, renderer) {
         }
       }
       b.velocity.lerp(
-        new V(dx, 0, dz).normalize().multiplyScalar(pace),
+        new V(dx, 0, dz)
+          .normalize()
+          .multiplyScalar(
+            pace * (b.hobble ? 0.53 + 0.19 * Math.sin(b.hobble * 14) : 1),
+          ),
         1 - Math.exp(-dt * 9),
       )
       let speed = 0
@@ -912,9 +978,9 @@ export function game(cfg, end, renderer) {
         tilt * 0.025 +
         dip * 0.013 -
         pull * 0.012,
-      -0.003 -
+      -0.0011 -
         carry * 0.078 -
-        rest * (pistol ? 0.054 : 0.098) -
+        rest * (pistol ? 0.066 : 0.092) -
         sy +
         bob * 0.017 * Math.cos(stride * 2 - 0.65) -
         low * 0.14 -
@@ -923,11 +989,11 @@ export function game(cfg, end, renderer) {
         breathe -
         dip * 0.018 +
         pull * 0.009,
-      (pistol ? -0.324 : -0.393) -
+      (pistol ? -0.393 : -0.374) -
         rest * 0.008 +
         bump * 0.34 +
         low * 0.064 +
-        cycle * (pistol ? -0.067 : -0.104),
+        cycle * (pistol ? -0.021 : -0.104),
     )
     weapon.rotation.set(
       0.037 * rest -
@@ -963,7 +1029,7 @@ export function game(cfg, end, renderer) {
     weapon.updateMatrixWorld()
     eye.updateMatrixWorld()
     const dot = weapon
-      .localToWorld(new V(0, 0, pistol ? -0.163 : -0.044))
+      .localToWorld(new V(0, 0, pistol ? -0.123 : -0.088))
       .project(eye)
     reticle.set(
       0.5 + 0.5 * dot.x * aim + rest * (lagX * 0.104 + 0.17 * twist),
@@ -987,7 +1053,7 @@ export function game(cfg, end, renderer) {
       .copy(gun.flash.getWorldPosition(new V()))
       .applyQuaternion(camera.quaternion)
       .add(camera.position)
-    burst.intensity = flash > 0 ? ((pistol ? 6 : 12) * flash) / 0.038 : 0
+    burst.intensity = flash > 0 ? (pistol ? 11 : 20) * Math.exp(-since * 55) : 0
     lamp.position.copy(camera.position)
     lamp.target.position.copy(camera.position).add(scratch)
     lamp.intensity = torch ? 210 : 0

@@ -22,6 +22,7 @@ export async function loadModels(renderer, woods, hall, progress) {
     'tree_stump_01',
     'rock_09',
     'bark_debris_01',
+    'pine_roots',
   ]
   const industry = [
     'industrial_storage_cart',
@@ -30,7 +31,7 @@ export async function loadModels(renderer, woods, hall, progress) {
     'barrel_stove',
     'industrial_caged_sconce',
   ]
-  const common = ['left', 'right', 'rifle', 'service_pistol']
+  const common = ['left', 'right']
   const fighters = [
     'soldier',
     'rifle-small',
@@ -39,13 +40,18 @@ export async function loadModels(renderer, woods, hall, progress) {
   ]
   const indoor = [
     'painted_wooden_chair_01',
+    'metal_toolbox',
     'wooden_military_crate',
     'covered_car',
     'trashbag',
     'grass_medium_01',
     ...industry.slice(3),
   ]
-  const outside = ['modular_chainlink_fence', 'concrete_road_barrier_02']
+  const outside = [
+    'metal_jerrycan_green',
+    'modular_chainlink_fence',
+    'concrete_road_barrier_02',
+  ]
   const files = [...common]
   if (woods !== false) files.push(...infected, ...woodland)
   if (woods !== true) {
@@ -57,7 +63,6 @@ export async function loadModels(renderer, woods, hall, progress) {
     'left',
     'right',
     'soldier',
-    'rifle',
     'rifle-small',
     ...infected,
   ])
@@ -98,6 +103,8 @@ export function prop(scene, name, x, y, z, w, h, d, angle = 0) {
         ? 'wood'
         : [
               'barrel_03',
+              'metal_toolbox',
+              'metal_jerrycan_green',
               'industrial_storage_cart',
               'portable_generator',
               'old_military_compressor',

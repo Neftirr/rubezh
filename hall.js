@@ -18,7 +18,7 @@ export function hall({
   rust,
 }) {
   const plaster = surface('damaged_plaster', 0xbbb9b3),
-    painted = surface('worn_cracked_plaster', 0xe6e1d6)
+    painted = surface('rough_plaster_brick_02', 0xe4ddca)
   const scrap = surface('rusty_painted_metal', 0x726857, 0.62, 0.22)
   scrap.name = 'scrap'
   const slabs = surface('concrete_debris', 0xb7af9c)
@@ -94,7 +94,7 @@ export function hall({
     [4, -20, 11],
     [12, 4, 8],
   ]) {
-    const bounce = new T.PointLight(0xffefd8, r, 9, 1.66)
+    const bounce = new T.PointLight(0xe6efff, r * 1.35, 9, 1.66)
     bounce.position.set(x, 3.5, z)
     scene.add(bounce)
   }

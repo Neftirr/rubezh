@@ -246,6 +246,24 @@ export function surfaces(scene) {
   return {
     trace,
     impact,
+    dust(point, direction, infected) {
+      for (let i = 0; i < 6; i++) {
+        const q = clouds[puff++ % clouds.length]
+        q.age = 0
+        q.duration = 0.15 + rand() * 0.19
+        q.spark = false
+        q.v
+          .randomDirection()
+          .multiplyScalar(0.69 + rand() * 0.52)
+          .addScaledVector(direction, -0.6)
+        q.sprite.visible = true
+        q.sprite.material.color.set(infected ? 0x85705b : 0x9d9587)
+        q.sprite.material.blending = T.NormalBlending
+        q.sprite.material.opacity = 0.17
+        q.sprite.position.copy(point).addScaledVector(direction, -0.056)
+        q.sprite.scale.setScalar(0.095)
+      }
+    },
     update,
     clear() {
       holes.forEach((o) => (o.visible = false))

@@ -2,6 +2,42 @@ import * as T from './assets/three.module.min.js'
 import { makeYard } from './world.js'
 import { equipment } from './actors.js'
 
+// A small HDR reflection probe, with window panels for the interior and a
+// broken skylight for the exterior. Only first-person materials use it.
+function reflections(renderer, inside) {
+  const room = new T.Scene()
+  room.background = new T.Color(0.039, 0.042, 0.049)
+  function card(x, y, z, w, h, v) {
+    const o = new T.Mesh(
+      new T.PlaneGeometry(w, h),
+      new T.MeshBasicMaterial({ color: new T.Color(...v), toneMapped: false }),
+    )
+    o.position.set(x, y, z)
+    o.lookAt(0, 0, 0)
+    room.add(o)
+  }
+  for (let i = 0; i < 5; i++)
+    for (let j = 0; j < 2; j++)
+      card(-3, 1.53 + j * 1.6, -3.3 + 1.6 * i, 1.32, 1.27, [2.8, 3.05, 3.42])
+  card(3, 2.1, -2, 2.6, 3, [1.6, 1.34, 0.97])
+  card(0, -3, 0, 7, 6, [0.119, 0.101, 0.091])
+  card(
+    0,
+    5,
+    0,
+    inside ? 3 : 12,
+    7,
+    inside ? [0.72, 0.81, 0.94] : [1.05, 1.25, 1.52],
+  )
+  const generator = new T.PMREMGenerator(renderer)
+  const probe = generator.fromScene(room, 0.012, 0.1, 30)
+  generator.dispose()
+  for (const o of room.children) {
+    o.geometry.dispose()
+    o.material.dispose()
+  }
+  return probe.texture
+}
 export function rig(config, renderer) {
   const inside = config.hall
 
@@ -16,7 +52,7 @@ export function rig(config, renderer) {
   const arms = new T.Scene(),
     eye = new T.PerspectiveCamera(65, 1, 0.009, 3),
     weapon = new T.Group()
-  arms.environment = scene.environment
+  arms.environment = reflections(renderer, inside)
   arms.environmentIntensity = 1
   const key = new T.DirectionalLight(0xd7e9ff, 2.4)
   key.position.set(-1, 4, 1)
@@ -99,6 +135,7 @@ export function rig(config, renderer) {
     depthView: { value: screen.depthTexture },
     movement: { value: new T.Vector2() },
     exposure: { value: 1 },
+    flare: { value: 0 },
 
     scatter: { value: new T.Vector3() },
     clock: { value: 0 },
@@ -119,7 +156,7 @@ export function rig(config, renderer) {
   varying vec2 v;
   uniform sampler2D frame,depthView,contact;uniform vec2 aoStep;uniform float useAO;
   uniform vec3 scatter;uniform float lost,clock,lens,aspect,dotEnabled;
-  uniform vec2 reticle,movement;uniform float exposure;
+  uniform vec2 reticle,movement;uniform float exposure,flare;
   float noise(vec2 p){return fract(52.982*fract(dot(vec2(.06711,.005837),p)));}
   void main(){
    vec2 p=v-.5;
@@ -133,8 +170,8 @@ export function rig(config, renderer) {
    vec2 shift=(q-.5)*(edge*.0063*lens+glitch*.021);
    float z=texture2D(depthView,q).x;
    float range=.027/(3.-z*2.991);
-   float defocus=1.-smoothstep(.10,.39,range);
-   vec2 blur=vec2(1./aspect,1.)*lens*(edge*edge*.0065+defocus*.006+.00054+.012*glitch);
+   float defocus=1.-smoothstep(.085,.29,range);
+   vec2 blur=vec2(1./aspect,1.)*lens*(edge*edge*.0065+defocus*.0035+.00054+.012*glitch);
    vec3 col=vec3(0.);
    for(int i=0;i<7;i++){
     float f=float(i);
@@ -150,6 +187,17 @@ export function rig(config, renderer) {
     visibility+=texture2D(contact,q+vec2(aoStep.x,-aoStep.y)).r+texture2D(contact,q+vec2(-aoStep.x,aoStep.y)).r;
     col*=visibility/6.;
    }
+   if(useAO>.5 && z<.99999){
+     // Soft contact between fingers, the sight and the receiver.
+     float shadow=0.;
+     for(int i=0;i<8;i++){
+       float phi=float(i)*2.39996;
+       vec2 tap=q+vec2(cos(phi)/aspect,sin(phi))*(.003+.00135*float(i));
+       float dz=range-.027/(3.-texture2D(depthView,tap).x*2.991);
+       shadow+=smoothstep(.002,.011,dz)*(1.-smoothstep(.026,.073,dz));
+     }
+     col*=1.-.058*shadow;
+   }
    float bloom=0.;
    for(int i=0;i<6;i++){
     float a=float(i)*1.047;
@@ -157,6 +205,7 @@ export function rig(config, renderer) {
     bloom+=max(texture2D(frame,at).g-1.15,0.);
    }
    col+=lens*min(.25,bloom*.011);
+   col+=vec3(.143,.054,.014)*flare*(.21+exp(-6.*length(q-reticle)));
    // A narrow range of near-sun samples softens bright openings through trees.
    if(scatter.z>.001 && z>.99999){
      vec2 travel=scatter.xy-q;
@@ -244,6 +293,7 @@ export function rig(config, renderer) {
       dt,
     )
     uniforms.exposure.value = adapted
+    uniforms.flare.value = Math.min(1, burst.intensity * 0.078)
     const shaft = uniforms.scatter.value
     shaft.z = 0
     if (config.woods && config.quality >= 80) {
@@ -257,7 +307,8 @@ export function rig(config, renderer) {
       )
     }
     key.intensity = inside ? 0.52 + day * 2.91 : config.woods ? 0.81 : 1.55
-    arms.environmentIntensity = inside ? 0.24 + day * 0.61 : 0.74
+    arms.environmentIntensity = inside ? 0.34 + day * 0.47 : 0.55
+    arms.environmentRotation.y = -camera.rotation.y
     rimLight.color.set(config.woods ? 0xffd5ab : 0xffedce)
     const keyAngle = camera.rotation.y - 0.6
     key.position.set(Math.sin(keyAngle) * 2, 2, Math.cos(keyAngle) * 2)

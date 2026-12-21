@@ -1,5 +1,7 @@
+import { protection, sleeve } from './gloves.js'
 import { collapse } from './fall.js'
-import { optic, flame, fittings, weathering } from './gear.js'
+import { flame } from './gear.js'
+import { equipmentMesh } from './armory.js'
 import * as T from './assets/three.module.min.js'
 import { clone } from './assets/SkeletonUtils.js'
 import { library, infected } from './models.js'
@@ -22,15 +24,13 @@ function cloth(color, roughness = 0.76) {
 }
 const hide = cloth(0x242422, 0.56),
   panel = cloth(0x19191b),
-  coat = cloth(0x2d2e2c),
-  stitch = cloth(0x464441)
+  coat = cloth(0x2d2e2c)
 coat.map = textile
 coat.normalMap = weave
-coat.color.set(0x645e52)
+coat.color.set(0x655341)
 coat.normalScale.set(1.45, 1.45)
 hide.color.set(0x545754)
 panel.color.set(0x484742)
-stitch.color.set(0xa19785)
 // A shared woven shell cover with faded dye, stitching and a worn lower hem.
 const helmetCloth = paint(
   (ctx, w, h) => {
@@ -74,7 +74,7 @@ const helmetCloth = paint(
 )
 // WebXR hands use independent joints in armature space. Propagate each
 // segment's rest vector through its parent's curl without scaling the fingers.
-function glove(parent, side, at, elbow) {
+function glove(parent, side, at, elbow, pistol) {
   const g = new T.Group(),
     hand = clone(library[side === 1 ? 'right' : 'left'].scene)
   parent.add(g)
@@ -91,6 +91,7 @@ function glove(parent, side, at, elbow) {
       o.frustumCulled = false
     }
   })
+  protection(g, side, mesh)
   const joint = (name) => mesh.skeleton.bones.find((b) => b.name === name)
   const fingers = ['index', 'middle', 'ring', 'pinky'].map((name) =>
     ['phalanx-proximal', 'phalanx-intermediate', 'phalanx-distal', 'tip'].map(
@@ -122,6 +123,46 @@ function glove(parent, side, at, elbow) {
       bone.quaternion.copy(rot).multiply(orig.q)
     }
   }
+  // Aim the thumb around the grip, preserving the length of each phalanx.
+  const thumbVectors = (
+    side > 0
+      ? [
+          [-26, -12, -6],
+          [-4, -30, 4],
+          [1, -14, 2],
+        ]
+      : pistol
+        ? [
+            [-3, -27, -6],
+            [5, -32, -4],
+            [4, -13, 0],
+          ]
+        : [
+            [3, -25, -14],
+            [4, -31, -13],
+            [3, -14, 1],
+          ]
+  ).map((v) => new V(...v).normalize())
+  const direction = new V(),
+    offset = new V(),
+    turn = new Q()
+  function wrapThumb(openness) {
+    for (let i = 0; i < 3; i++) {
+      const a = thumb[i],
+        b = thumb[i + 1]
+      offset.subVectors(originals.get(b).p, originals.get(a).p)
+      const len = offset.length()
+      offset.normalize()
+      direction
+        .copy(thumbVectors[i])
+        .lerp(offset, openness * 0.54)
+        .normalize()
+      turn.setFromUnitVectors(offset, direction)
+      b.position.copy(a.position).addScaledVector(direction, len)
+      a.quaternion.copy(turn).multiply(originals.get(a).q)
+      if (i === 2) b.quaternion.copy(turn).multiply(originals.get(b).q)
+    }
+  }
   let last = -1,
     trigger = -1
   g.userData.curl = (open, press) => {
@@ -130,136 +171,45 @@ function glove(parent, side, at, elbow) {
     trigger = press
     fingers.forEach((f, i) => {
       const k = 1 - T.MathUtils.smoothstep(open, 0.025 * i, 1) * 0.84
+      f[0].position.copy(originals.get(f[0]).p)
       const index = side === 1 && i === 0
       const a = index
-        ? 0.29 + 0.16 * press
-        : (side === 1 ? 0.89 : 0.75) + i * 0.052
+        ? 0.105 + 0.132 * press
+        : side === 1
+          ? pistol
+            ? 1.034 - 0.058 * i
+            : [0, 1.337, 1.23, 0.94][i]
+          : 0.75 + i * 0.045
       curl(f, [
         -a * k,
-        -(index ? 1.54 + press * 0.2 : (side === 1 ? 2.19 : 1.99) + 0.078 * i) *
-          k,
-        -(index ? 2.16 : 2.86) * k,
+        -(index
+          ? 1.68 + press * 0.24
+          : side === 1
+            ? 2.66 + 0.066 * i
+            : 1.99 + 0.078 * i) * k,
+        -(index ? 2.54 : side === 1 ? 3.44 : 2.86) * k,
         -2.86 * k,
       ])
     })
-    curl(thumb, [
-      0.04,
-      0.22 - open * 0.3,
-      0.47 - open * 0.51,
-      0.47 - open * 0.51,
-    ])
+    if (side > 0 && !pistol) for (const j of fingers[0]) j.position.z -= 0.011
+    wrapThumb(open)
   }
-  // Independent sleeve rings span the moving wrist and the player's elbow.
-  const wrist = joint('wrist')
-  const seam = stitch.clone()
-  seam.color.set(0x5d5c56)
-  const geom = new T.BufferGeometry(),
-    N = 30,
-    R = 62,
-    verts = new Float32Array((R + 1) * (N + 1) * 3),
-    uv = [],
-    idx = []
-  for (let i = 0; i <= R; i++)
-    for (let j = 0; j <= N; j++) {
-      uv.push((j / N) * 2, (i / R) * 2.7)
-      const k = i * (N + 1) + j
-      if (i * j) idx.push(k - N - 2, k - N - 1, k, k - N - 2, k, k - 1)
-    }
-  geom.setIndex(idx)
-  geom.setAttribute('position', new T.BufferAttribute(verts, 3))
-  geom.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
-  for (const [a, b, m] of [
-    [0, 3, 0],
-    [3, 4, 3],
-    [4, 7, 1],
-    [7, 10, 0],
-    [10, 11, 1],
-    [11, R, 2],
-  ])
-    geom.addGroup(a * N * 6, (b - a) * N * 6, m)
-  const sleeve = new T.Mesh(geom, [panel, hide, coat, seam])
-  sleeve.frustumCulled = false
-  parent.add(sleeve)
-  const end = new V(),
-    start = new V(),
-    forward = new V(),
-    right = new V(),
-    up = new V(),
-    p = new V(),
-    pole = new V(0, 1, 0)
-  g.userData.bend = () => {
-    start.copy(parent.worldToLocal(wrist.getWorldPosition(p)))
-    end.set(elbow.x * 1.23, elbow.y - 0.139, 0.034)
-    parent.worldToLocal(end)
-    forward.subVectors(end, start).normalize()
-    right.crossVectors(pole, forward).normalize()
-    up.crossVectors(forward, right)
-    for (let i = 0; i <= R; i++) {
-      const t = i / R
-      for (let j = 0; j <= N; j++) {
-        const a = (j * 2 * Math.PI) / N
-        const fold =
-          0.0042 *
-            Math.cos(
-              82 * t + Math.sin(3 * a + 0.76) + 1.4 * Math.cos(a + t * 16),
-            ) +
-          0.0028 * Math.sin(141 * t - 3 * a)
-        const radius =
-          i < 11
-            ? 0.034 +
-              Math.min(i * 0.001, 0.004) +
-              (i === 5 || i === 10 ? 0.002 : 0)
-            : 0.042 + 0.028 * t + fold * 1.4
-        p.lerpVectors(start, end, t).addScaledVector(forward, -0.017 * (1 - t))
-        p.addScaledVector(up, radius * Math.sin(a)).addScaledVector(
-          right,
-          radius * Math.cos(a) * (i < 10 ? 0.88 : 1),
-        )
-        p.toArray(verts, (i * (N + 1) + j) * 3)
-      }
-    }
-    geom.attributes.position.needsUpdate = true
-    geom.computeVertexNormals()
-  }
+  g.userData.bend = sleeve(parent, joint('wrist'), elbow, side, coat)
   return g
 }
 export function equipment(root) {
   const kits = []
   for (let pistol of [false, true]) {
-    const frame = new T.Group(),
-      model = library[pistol ? 'service_pistol' : 'rifle'].scene.clone()
+    const frame = new T.Group()
     root.add(frame)
-    frame.add(model)
-    model.rotation.y = pistol ? Math.PI / 2 : Math.PI
-    if (pistol) {
-      for (const o of model.children)
-        o.visible =
-          !o.name.endsWith('_b') &&
-          !o.name.endsWith('_empty') &&
-          !o.name.endsWith('_bullet')
-    } else optic(frame)
-    model.position.y = pistol ? -0.08 : -0.147
-    model.traverse((o) => {
-      if (o.isMesh) {
-        o.material = o.material.clone()
-        o.material.color.multiplyScalar(pistol ? 0.89 : 0.32)
-        o.material.roughness = Math.max(0.56, o.material.roughness)
-        o.material.envMapIntensity = 1.36
-        if (!pistol) weathering(o.material)
-      }
-    })
-    const mag = model.getObjectByName(
-        pistol ? 'service_pistol_magazine_loaded' : 'magazine',
-      ),
-      slide = model.getObjectByName(pistol ? 'service_pistol_slide_a' : 'bolt')
-    fittings(frame, pistol, mag)
+    const { mag, slide, handle, round, tip } = equipmentMesh(frame, pistol)
     const flash = halo(
       frame,
-      0,
-      pistol ? -0.019 : -0.089,
-      pistol ? -0.175 : -0.553,
-      pistol ? 0.084 : 0.124,
-      0xffca80,
+      tip.x,
+      tip.y,
+      tip.z,
+      pistol ? 0.064 : 0.106,
+      0xffdbad,
     )
     const star = flame(frame, flash.position, pistol)
     const muzzle = new T.PointLight(0xff9944, 0, 0.8)
@@ -268,55 +218,47 @@ export function equipment(root) {
     const left = glove(
       frame,
       -1,
-      pistol ? new V(-0.027, -0.086, -0.012) : new V(-0.031, -0.131, -0.257),
+      pistol ? new V(-0.032, -0.102, -0.002) : new V(-0.037, -0.138, -0.257),
       new V(-0.235, -0.25, 0.44),
+      pistol,
     )
     const right = glove(
       frame,
       1,
       new V(
-        pistol ? 0.023 : 0.024,
-        pistol ? -0.076 : -0.193,
-        pistol ? 0.035 : 0.043,
+        pistol ? 0.017 : 0.022,
+        pistol ? -0.081 : -0.167,
+        pistol ? 0.021 : 0.056,
       ),
       new V(0.261, -0.217, 0.39),
+      pistol,
     )
-    right.rotation.x = pistol ? -0.14 : -0.21
+    right.rotation.x = pistol ? -0.046 : -0.235
     const rest = left.position.clone(),
       magRest = mag.position.clone(),
       boltRest = slide.position.clone()
-    if (pistol) magRest.x = 0
-    // The magazine, the glove and the cuff share one continuous transform.
-    // The empty / full state changes only below the bottom of the frame.
     const seated = magRest
-      .clone()
-      .applyQuaternion(model.quaternion)
-      .add(model.position)
-    const inverseModel = model.quaternion.clone().invert()
     const baseRotation = mag.quaternion.clone()
     const magazinePose = new Q(),
       path = new V(),
       pad = new V()
     const contact = pistol
-      ? new V(-0.021, -0.054, 0.015)
-      : new V(-0.023, -0.117, -0.026)
+      ? new V(-0.031, -0.054, 0.022)
+      : new V(-0.026, -0.086, 0.002)
     const latch = new V(-0.032, -0.072, 0.081)
     const move = new T.Euler()
-    const pistolEmpty = pistol
-      ? model.getObjectByName('service_pistol_magazine_empty')
-      : null
-    const handle = pistol
-      ? model.getObjectByName('service_pistol_hammer_a')
-      : model.getObjectByName('charging_handle')
     const handleRest = handle.position.clone()
     const smooth = T.MathUtils.smoothstep
     kits.push({
       frame,
       flash,
       animate(t, elapsed, firing, empty) {
-        muzzle.intensity = firing ? 0.84 : 0
-        flash.visible = star.visible = firing
-        if (firing) star.userData.pulse()
+        muzzle.intensity = firing
+          ? (pistol ? 0.39 : 0.89) * Math.exp(-elapsed * 48)
+          : 0
+        flash.visible = firing
+        flash.material.opacity = 0.56 * Math.exp(-elapsed * 51)
+        star(elapsed)
         const reach = smooth(t, 0.032, 0.201) - smooth(t, 0.755, 0.961)
         const palmRelease =
           Math.sin(Math.PI * smooth(t, 0.018, 0.194)) +
@@ -338,21 +280,9 @@ export function equipment(root) {
         path.z += extract * (pistol ? 0.028 : -0.009) + 0.045 * take
         move.set(-0.17 * take, 0.33 * take - 0.62 * turn, 0.14 * take)
         magazinePose.setFromEuler(move)
-        mag.position
-          .copy(path)
-          .sub(model.position)
-          .applyQuaternion(inverseModel)
-        mag.quaternion
-          .copy(inverseModel)
-          .multiply(magazinePose)
-          .multiply(model.quaternion)
-          .multiply(baseRotation)
-        if (pistol) {
-          pistolEmpty.visible = empty && t < 0.479
-          mag.visible = !pistolEmpty.visible
-          pistolEmpty.position.copy(mag.position)
-          pistolEmpty.quaternion.copy(mag.quaternion)
-        }
+        mag.position.copy(path)
+        mag.quaternion.copy(magazinePose).multiply(baseRotation)
+        if (round) round.visible = !empty || t > 0.48
         // Approach from the side. The palm is fixed to a local grip pad while carrying.
         pad.copy(contact).applyQuaternion(magazinePose).add(path)
         left.position.copy(rest).lerp(pad, reach)
@@ -361,7 +291,11 @@ export function equipment(root) {
         left.position.z += 0.021 * Math.sin(reach * Math.PI)
         left.userData.curl(palmRelease, 0)
         right.userData.curl(0, t ? 0 : 1 - smooth(elapsed, 0.018, 0.12))
-        left.rotation.set(-0.14 * reach, 0.03 * reach, 0.1 * reach)
+        left.rotation.set(
+          -0.14 * reach,
+          0.03 * reach + (pistol ? -0.13 : 0.02) * (1 - reach),
+          0.1 * reach + (pistol ? 0.19 : 0.39) * (1 - reach),
+        )
         left.quaternion.premultiply(magazinePose)
         if (tap > 0) {
           latch.z = 0.081 + 0.05 * smooth(t, 0.81, 0.864)
@@ -372,7 +306,7 @@ export function equipment(root) {
         }
         left.userData.bend()
         right.userData.bend()
-        const back = Math.max(0, 1 - smooth(elapsed, 0.018, 0.097))
+        const back = 1 - smooth(elapsed, 0.018, 0.097)
         const cycle = Math.max(
           empty ? 1 - smooth(t, 0.838, 0.872) : 0,
           back,
@@ -380,12 +314,12 @@ export function equipment(root) {
         )
         slide.position.copy(boltRest)
         if (pistol) {
-          slide.position.x -= cycle * 0.034
-          handle.rotation.z = back * -0.41
+          slide.position.z += cycle * 0.034
+          handle.rotation.x = back * -0.41
         } else {
-          slide.position.z -= cycle * 0.046
+          slide.position.z += cycle * 0.046
           handle.position.z =
-            handleRest.z -
+            handleRest.z +
             0.05 * (smooth(t, 0.81, 0.864) - smooth(t, 0.865, 0.909))
         }
       },
@@ -514,6 +448,7 @@ export function soldier(scene, index, zombie) {
   // Track representative heel and toe vertices after skinning. The stock
   // clips have different sole thicknesses, especially on the heavy rig.
   const groundFeet = soleConstraint(skin, body)
+  const reaction = impactPose(bone, zombie, index)
   const flash = halo(body, 0, 1.42, -0.9, 0.65)
   flash.visible = false
   const rifle = zombie ? new T.Group() : library['rifle-small'].scene.clone()
@@ -533,9 +468,9 @@ export function soldier(scene, index, zombie) {
     const pose = spine.quaternion.clone(),
       neck = bone('Neck'),
       restNeck = neck.quaternion.clone()
-    let lastWind = 0,
-      hit = 0
+    let lastWind = 0
     function animate(dt, speed, duck, firing, strafe, rest, wind = 0) {
+      reaction.restore()
       spine.quaternion.copy(pose)
       neck.quaternion.copy(restNeck)
       if (wind > 0 && !lastWind) attack.reset().setLoop(T.LoopOnce, 1).play()
@@ -555,15 +490,15 @@ export function soldier(scene, index, zombie) {
       const spasm =
         Math.sin(phase * 5) * Math.max(0, Math.cos(phase * 0.72)) ** 8
       neck.rotation.z += 0.14 * Math.sin(phase) + 0.24 * spasm
-      neck.rotation.y += 0.16 * Math.sin(0.6 * phase) + hit * 0.25
-      spine.rotation.x += 0.105 + attack.weight * 0.18 - hit * 0.31
+      neck.rotation.y += 0.16 * Math.sin(0.6 * phase)
+      spine.rotation.x += 0.105 + attack.weight * 0.18
       spine.rotation.z += 0.069 * Math.sin(phase * 0.8) + spasm * 0.063
-      spine.rotation.z += hit * 0.16
-      hit *= Math.exp(-dt * 9)
+      reaction.apply(dt)
       groundFeet()
     }
     function reset() {
-      lastWind = hit = 0
+      reaction.reset()
+      lastWind = 0
       walk.weight = reach.weight = 0
       idle.weight = 1
       attack.stop()
@@ -576,9 +511,7 @@ export function soldier(scene, index, zombie) {
       flash,
       animate,
       reset,
-      hit() {
-        hit = 1
-      },
+      hit: reaction.start,
       ...damageModel(bone, rifle),
     }
   }
@@ -766,7 +699,6 @@ export function soldier(scene, index, zombie) {
   const pose = adjusted.map((j) => j.quaternion.clone())
   const hips = bone('Hips')
   let pivot = 0,
-    flinch = 0,
     recover = 0
   const bindPos = hips.position.clone(),
     bindRot = hips.quaternion.clone()
@@ -775,7 +707,8 @@ export function soldier(scene, index, zombie) {
     hips.quaternion.copy(bindRot)
     skin.rotation.y = 0
     rifle.rotation.set(0, Math.PI, 0)
-    pivot = flinch = recover = 0
+    reaction.reset()
+    pivot = recover = 0
     idle.weight = 1
     run.weight = walk.weight = 0
     mixer.setTime(Math.random())
@@ -791,15 +724,14 @@ export function soldier(scene, index, zombie) {
     walk.timeScale = Math.max(0.19, speed / 1.49)
     run.timeScale = 0.75
     idle.weight = 1 - walk.weight - run.weight
-    flinch *= Math.exp(-dt * 9)
+    reaction.restore()
     recover = T.MathUtils.damp(recover, firing ? 0.075 : 0, 24, dt)
     adjusted.forEach((j, i) => j.quaternion.copy(pose[i]))
     mixer.update(dt)
     adjusted.forEach((j, i) => pose[i].copy(j.quaternion))
     pivot = T.MathUtils.damp(pivot, moving ? strafe * 0.76 : 0, 9, dt)
     skin.rotation.y = pivot
-    bone('Spine').rotation.x += flinch * 0.25 - duck * 0.27
-    bone('Spine').rotation.z += flinch * 0.15
+    bone('Spine').rotation.x -= duck * 0.27
     skin.position.y = -duck * 0.154 - 0.03 * idle.weight
     for (const side of ['Left', 'Right']) {
       bone(side + 'UpLeg').rotation.x += duck * 0.43
@@ -807,17 +739,18 @@ export function soldier(scene, index, zombie) {
     }
     bone('Spine').rotation.y -= pivot * 0.49
     bone('Spine1').rotation.y -= pivot * 0.51
+    const response = reaction.apply(dt)
     stand(T.MathUtils.smoothstep(idle.weight, 0.22, 0.98), duck)
     groundFeet()
     const y =
       body.worldToLocal(bone('Neck').getWorldPosition(new V())).y - 0.165
     rifle.position.set(
-      0.105,
-      y + 0.028 - resting * 0.136,
+      0.105 + response.roll * 0.118,
+      y + 0.028 - resting * 0.136 - response.dip * 0.119,
       -0.302 + recover * 0.67,
     )
-    rifle.rotation.x = recover + flinch * 0.2 - resting * 0.44
-    rifle.rotation.z = resting * 0.32
+    rifle.rotation.x = recover - response.dip * 0.58 - resting * 0.44
+    rifle.rotation.z = resting * 0.32 + response.roll * 0.61
     flash.position
       .copy(rifle.position)
       .add(new V(0, 0.058, -0.58).applyQuaternion(rifle.quaternion))
@@ -858,9 +791,7 @@ export function soldier(scene, index, zombie) {
     flash,
     animate,
     reset,
-    hit() {
-      flinch = 1
-    },
+    hit: reaction.start,
     ...damageModel(bone, rifle),
   }
 }
@@ -874,13 +805,19 @@ function damageModel(bone, rifle) {
       [s + 'UpLeg', s + 'Leg', 0.112, 34],
       [s + 'Leg', s + 'Foot', 0.091, 34],
     ]),
-  ].map(([a, b, r, damage]) => ({ a: bone(a), b: bone(b), r, damage }))
+  ].map(([a, b, r, damage]) => ({
+    a: bone(a),
+    b: bone(b),
+    r,
+    damage,
+    joint: a,
+  }))
   function intersect(ray, limit) {
     let result = null
     const start = new V(),
       end = new V(),
       near = new V()
-    for (const { a, b, r, damage } of targets) {
+    for (const { a, b, r, damage, joint } of targets) {
       a.getWorldPosition(start)
       b.getWorldPosition(end)
       if (a === b) end.y += 0.14
@@ -888,7 +825,7 @@ function damageModel(bone, rifle) {
       if (d2 >= r * r) continue
       const distance = ray.origin.distanceTo(near) - Math.sqrt(r * r - d2)
       if (distance > 0 && distance < limit) {
-        result = { distance, damage }
+        result = { distance, damage, joint }
         limit = distance
       }
     }
@@ -898,5 +835,103 @@ function damageModel(bone, rifle) {
     intersect,
     falling: (bounds, dir, v, height) =>
       collapse(bone, rifle, bounds, dir, v, height),
+  }
+}
+
+// A hit is an additive layer above locomotion. Restore the authored pose
+// before evaluating the next clip so repeated impacts cannot twist a rig.
+function impactPose(bone, zombie, index) {
+  const joints = [
+    'Spine',
+    'Spine1',
+    'Spine2',
+    'Neck',
+    'Head',
+    'LeftArm',
+    'RightArm',
+    'LeftUpLeg',
+    'RightUpLeg',
+    'LeftLeg',
+    'RightLeg',
+  ].map(bone)
+  const base = joints.map(() => new Q())
+  const state = { roll: 0, dip: 0 }
+  let applied = false,
+    age = 1,
+    side = 1,
+    part = 'body',
+    gain = 1
+  function restore() {
+    if (applied) joints.forEach((j, i) => j.quaternion.copy(base[i]))
+    applied = false
+  }
+  function start(name = 'Neck', direction = 1) {
+    part =
+      name === 'Head'
+        ? 'head'
+        : name.includes('Leg')
+          ? 'leg'
+          : name.includes('Arm')
+            ? 'arm'
+            : name === 'near'
+              ? 'near'
+              : 'body'
+    side = name.startsWith('Left')
+      ? -1
+      : name.startsWith('Right')
+        ? 1
+        : direction
+    age = 0
+    gain =
+      (zombie ? (index === 4 ? 0.65 : 1.13) : 1) * (part === 'near' ? 0.48 : 1)
+  }
+  function apply(dt) {
+    age += dt
+    const t = age / (zombie ? 0.62 : 0.5)
+    state.dip = state.roll = 0
+    if (t >= 1) return state
+    joints.forEach((j, i) => base[i].copy(j.quaternion))
+    applied = true
+    const S = T.MathUtils.smoothstep
+    const shock = (S(t, 0, 0.137) - S(t, 0.137, 0.61)) * gain
+    const rebound = (S(t, 0.13, 0.42) - S(t, 0.42, 1)) * gain
+    const head = part === 'head',
+      arm = part === 'arm',
+      leg = part === 'leg',
+      near = part === 'near'
+    const twist = side * (shock * (arm ? 0.49 : 0.23) - rebound * 0.107)
+    const bend =
+      (near ? 0.41 : leg ? 0.26 : head ? -0.19 : -0.34) * shock + rebound * 0.26
+    const tilt = side * ((leg ? 0.34 : 0.24) * shock - 0.11 * rebound)
+    for (let i = 0; i < 3; i++) {
+      joints[i].rotation.x += bend / 3
+      joints[i].rotation.y += twist / 3
+      joints[i].rotation.z += tilt / 3
+    }
+    joints[3].rotation.x +=
+      (head ? -0.45 : near ? 0.32 : 0.08) * shock + 0.14 * rebound
+    joints[4].rotation.y += side * (head ? 0.54 : 0.27) * shock
+    joints[4].rotation.z -= tilt * (head ? 1.23 : 0.44)
+    const k = side > 0 ? 1 : 0
+    if (zombie) {
+      joints[5 + k].rotation.z += side * shock * (arm ? 0.85 : 0.33)
+      joints[6 - k].rotation.x -= 0.33 * rebound
+    }
+    if (leg) {
+      joints[7 + k].rotation.x += shock * 0.53
+      joints[9 + k].rotation.x -= shock * 0.81
+    }
+    state.roll = twist * 1.24
+    state.dip = (arm ? 0.74 : near ? 0.33 : 0.38) * shock + 0.15 * rebound
+    return state
+  }
+  return {
+    start,
+    apply,
+    restore,
+    reset() {
+      restore()
+      age = 1
+    },
   }
 }
