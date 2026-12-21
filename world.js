@@ -1,3 +1,5 @@
+import { hallHeight, railYard } from './foundry.js'
+import { floorHeight, elevation } from './valley.js'
 import { winter, grove } from './winter.js'
 import { hall } from './hall.js'
 import { prop } from './models.js'
@@ -125,15 +127,44 @@ export function makeYard(scene, mirror, inside, cfg) {
   const light = new T.MeshBasicMaterial({ color: 0xffe6af }),
     litWindow = new T.MeshBasicMaterial({ color: 0xc38c57 })
   const road = forest
-    ? surface('forest_ground_05', 0xb9a892)
+    ? surface('brown_mud_leaves_01', 0xb7ae9e, 0.64)
     : inside
-      ? surface('concrete_debris', 0xc6c5c6, 0.96)
-      : surface('worn_asphalt', 0x65696b, 0.54)
-  const ground = new T.Mesh(new T.PlaneGeometry(96, 96), road)
+      ? surface('concrete_floor_damaged_01', 0xd8d7ce, 0.86)
+      : surface('muddy_tracks', 0xa4a3a1, 0.72)
+  const plane = new T.PlaneGeometry(96, 96, forest ? 384 : 1, forest ? 384 : 1)
+  if (forest) {
+    const p = plane.attributes.position
+    for (let i = 0; i < p.count; i++)
+      p.setZ(i, elevation(p.getX(i), -p.getY(i)))
+    plane.computeVertexNormals()
+  }
+  const ground = new T.Mesh(plane, road)
   ground.rotation.x = -Math.PI / 2
   ground.receiveShadow = true
   scene.add(ground)
   for (let m of [road.map, road.normalMap]) m.repeat.set(18, 18)
+  if (forest)
+    road.onBeforeCompile = (s) => {
+      s.uniforms.loam = { value: tex('forest_ground_05') }
+      s.fragmentShader =
+        'uniform sampler2D loam;\n' +
+        s.fragmentShader
+          .replace(
+            '#include <map_fragment>',
+            `
+      #include <map_fragment>
+      vec3 duff=texture2D(loam,vMapUv*1.76).rgb;
+      float trench=texture2D(map,vMapUv*.21).r;
+      float wetMud=1.-smoothstep(.044,.144,trench+.044*duff.g);
+      diffuseColor.rgb=mix(diffuseColor.rgb,duff*vec3(.69,.58,.46),.42);
+      diffuseColor.rgb*=1.13-.69*wetMud;
+    `,
+          )
+          .replace(
+            '#include <roughnessmap_fragment>',
+            '#include <roughnessmap_fragment>\n roughnessFactor=mix(.89,.18,wetMud);',
+          )
+    }
   if (inside)
     road.onBeforeCompile = (s) => {
       s.fragmentShader = s.fragmentShader.replace(
@@ -166,7 +197,7 @@ export function makeYard(scene, mirror, inside, cfg) {
    vec2 st=proj.xy/proj.w*.5+.5;
    vec2 bump=texture2D(normalMap,vMapUv).xy-.5;
    float mask=texture2D(map,vMapUv*.41).r;
-   float puddle=smoothstep(.04,.18,mask);
+   float puddle=1.-smoothstep(.032,.122,mask+.068*bump.g);
    float rim=pow(1.-abs(dot(normalize(vViewPosition),normal)),3.);
    vec3 refl=texture2D(reflected,vec2(st.x,1.-st.y)+bump*(.048-.041*puddle)).rgb;
    outgoingLight=mix(outgoingLight,refl,wet*(.044+.45*rim+.26*puddle));
@@ -316,10 +347,10 @@ export function makeYard(scene, mirror, inside, cfg) {
     scene.remove(fill)
     scene.fog = new T.FogExp2(0x9b9b93, 0.013)
     scene.backgroundIntensity = 4.5
-    scene.environmentIntensity = 0.31
-    scene.children.find((o) => o.isHemisphereLight).intensity = 1.28
-    sun.position.set(-16, 29, 18)
-    sun.intensity = 10.4
+    scene.environmentIntensity = 0.217
+    scene.children.find((o) => o.isHemisphereLight).intensity = 0.91
+    sun.position.set(-12, 28, 12)
+    sun.intensity = 9.2
     hall({
       scene,
       bounds,
@@ -460,11 +491,22 @@ export function makeYard(scene, mirror, inside, cfg) {
           box(x + k, y + 1.33, z + d / 2 + 0.019, 0.049, 2.38, 0.047, m)
       }
     }
-    container(-7, 10, true, blue)
-    container(-7, 10, true, iron, 1)
-    lamp(-4.75, 2.66, 11.65, true)
-    container(6, 7, false, red)
-    container(10, 14, true, iron)
+    railYard({
+      scene,
+      bake,
+      box,
+      bounds,
+      pipe,
+      steel,
+      rust,
+      rand,
+      surface,
+      wire,
+    })
+    container(-9, 8, true, iron)
+    lamp(-8.3, 2.62, 9.42, true)
+    container(8.95, 5, false, red)
+    container(11, 14, true, blue)
     container(-10, 0, false, red)
     container(-4, -6, false, iron)
     container(9, -9, true, blue)
@@ -504,8 +546,8 @@ export function makeYard(scene, mirror, inside, cfg) {
         ),
       )
     }
-    prop(scene, 'portable_generator', 2.24, 0, 13.04, 1.22, 0.85, 0.82, -0.33)
-    bounds.push(new T.Box3(new V(1.59, 0, 12.58), new V(2.86, 0.85, 13.56)))
+    prop(scene, 'portable_generator', 2.62, 0, 12.34, 1.22, 0.85, 0.82, -0.33)
+    bounds.push(new T.Box3(new V(1.97, 0, 11.88), new V(3.24, 0.85, 12.86)))
     prop(
       scene,
       'industrial_storage_cart',
@@ -518,7 +560,7 @@ export function makeYard(scene, mirror, inside, cfg) {
       -0.65,
     )
     bounds.push(new T.Box3(new V(3.37, 0, 15.44), new V(5.14, 1.59, 17.13)))
-    barrier(1, 12, 4)
+    barrier(1.43, 9.95, 4)
     barrier(-11, 16, 4)
     barrier(-4, 3, 4)
     barrier(3, -3, 4, 1.75)
@@ -546,12 +588,10 @@ export function makeYard(scene, mirror, inside, cfg) {
         new T.BoxGeometry(r, 0.4 * r, r * 1.8).rotateY(rand() * 6),
         steel,
         rand() * 31 - 15.5,
-        0.03,
+        r * 0.185,
         rand() * 43 - 21,
       )
     }
-    for (let i = -20; i <= 20; i += 4)
-      for (let x of [-1.9, 1.9]) box(x, 0.002, i, 0.09, 0.004, 2, yellow)
   }
   // Small wind drifts collect at the foot of obstacles, with eroded edges.
   const frost = { value: 0 }
@@ -577,6 +617,7 @@ export function makeYard(scene, mirror, inside, cfg) {
     bake(shape, bank, x, -0.021, z, 2.17)
   }
   for (const b of bounds) {
+    if (forest || inside) continue
     const h = b.max.y,
       w = b.max.x - b.min.x,
       d = b.max.z - b.min.z
@@ -655,10 +696,12 @@ export function makeYard(scene, mirror, inside, cfg) {
   }
   // Soft contact shadows
   const shade = paint((c) => {
-    for (let j = 0; j < 32; j++) {
-      c.fillStyle = '#0000000b'
-      c.fillRect(j, j, 256 - 2 * j, 256 - 2 * j)
-    }
+    const grad = c.createRadialGradient(128, 128, 12, 128, 128, 128)
+    grad.addColorStop(0, '#000b')
+    grad.addColorStop(0.64, '#0007')
+    grad.addColorStop(1, '#0000')
+    c.fillStyle = grad
+    c.fillRect(0, 0, 256, 256)
   })
   const sm = new T.MeshBasicMaterial({
     map: shade,
@@ -666,6 +709,7 @@ export function makeYard(scene, mirror, inside, cfg) {
     depthWrite: false,
   })
   for (let b of bounds) {
+    if (forest || (inside && b.max.x - b.min.x < 0.11)) continue
     const o = new T.Mesh(
       new T.PlaneGeometry(
         (b.max.x - b.min.x) * 1.24 + 0.55,
@@ -680,6 +724,7 @@ export function makeYard(scene, mirror, inside, cfg) {
   }
   return {
     bounds,
+    height: forest ? floorHeight : inside ? hallHeight : () => 0,
     ground,
     reflection,
     ...winter({ scene, road, tex, inside, forest, rand, glow, cfg, frost }),

@@ -100,6 +100,7 @@ export function rig(config, renderer) {
     movement: { value: new T.Vector2() },
     exposure: { value: 1 },
 
+    scatter: { value: new T.Vector3() },
     clock: { value: 0 },
     lost: { value: 0 },
     lens: { value: 1 },
@@ -117,7 +118,7 @@ export function rig(config, renderer) {
         fragmentShader: `
   varying vec2 v;
   uniform sampler2D frame,depthView,contact;uniform vec2 aoStep;uniform float useAO;
-  uniform float lost,clock,lens,aspect,dotEnabled;
+  uniform vec3 scatter;uniform float lost,clock,lens,aspect,dotEnabled;
   uniform vec2 reticle,movement;uniform float exposure;
   float noise(vec2 p){return fract(52.982*fract(dot(vec2(.06711,.005837),p)));}
   void main(){
@@ -129,11 +130,11 @@ export function rig(config, renderer) {
    float staticNoise=noise(vec2(floor(q.y*190.),floor(48.*clock)))-.5;
    float glitch=exp(-19.*abs(lost-.71))+smoothstep(1.63,2.1,lost);
    q.x+=glitch*.026*staticNoise;
-   vec2 shift=(q-.5)*(edge*.009*lens+glitch*.021);
+   vec2 shift=(q-.5)*(edge*.0063*lens+glitch*.021);
    float z=texture2D(depthView,q).x;
    float range=.027/(3.-z*2.991);
    float defocus=1.-smoothstep(.10,.39,range);
-   vec2 blur=vec2(1./aspect,1.)*lens*(edge*edge*.005+defocus*.006+.00054+.012*glitch);
+   vec2 blur=vec2(1./aspect,1.)*lens*(edge*edge*.0065+defocus*.006+.00054+.012*glitch);
    vec3 col=vec3(0.);
    for(int i=0;i<7;i++){
     float f=float(i);
@@ -155,13 +156,25 @@ export function rig(config, renderer) {
     vec2 at=q+vec2(cos(a)/aspect,sin(a))*.013;
     bloom+=max(texture2D(frame,at).g-1.15,0.);
    }
-   col+=lens*min(.24,bloom*.008);
+   col+=lens*min(.25,bloom*.011);
+   // A narrow range of near-sun samples softens bright openings through trees.
+   if(scatter.z>.001 && z>.99999){
+     vec2 travel=scatter.xy-q;
+     float inv=1.-smoothstep(.0,.68,length(travel*vec2(aspect,1.)));
+     float air=0.;
+     float jitter=noise(gl_FragCoord.xy);
+     for(int i=0;i<9;i++){
+       vec2 tap=q+travel*(float(i)+jitter)*.047;
+       air+=smoothstep(.68,2.6,texture2D(frame,tap).r);
+     }
+     col+=vec3(1.,.71,.43)*inv*inv*air*scatter.z*.019;
+   }
    col=col*(2.51*col+.03)/(col*(2.43*col+.59)+.14);
    float lum=dot(col,vec3(.21,.72,.07));
-   col=mix(vec3(lum),col,.74);
-   col*=mix(vec3(.86,.95,1.04),vec3(1.035,1.01,.966),smoothstep(.06,.68,lum));
-   col+=vec3(.002,.003,.004);
-   vec3 rim=smoothstep(vec3(.299,.293,.287),vec3(.364,.359,.354),vec3(r));
+   col=mix(vec3(lum),col,.78);
+   col*=mix(vec3(.81,.939,1.068),vec3(1.035,1.01,.966),smoothstep(.06,.68,lum));
+   col+=vec3(.0019,.0026,.0032);
+   vec3 rim=smoothstep(vec3(.282,.277,.272),vec3(.346,.341,.336),vec3(r));
    col*=1.-lens*(.27*edge+.73*rim);
    col=mix(col,vec3(lum)*vec3(.59,.67,.72),smoothstep(.17,1.04,lost));
    col=(col+glitch*.12*staticNoise)*(1.-smoothstep(1.75,2.21,lost));
@@ -205,7 +218,7 @@ export function rig(config, renderer) {
     uniforms.lost.value = lost
     const dt = Math.max(0.001, t - last)
     last = t
-    uniforms.movement.value.set(dx * 0.048, dy * 0.069)
+    uniforms.movement.value.set(dx * 0.073, dy * 0.083)
     const { x, z } = camera.position
     let day = inside ? 0 : 1
     if (inside) {
@@ -226,18 +239,32 @@ export function rig(config, renderer) {
     }
     adapted = T.MathUtils.damp(
       adapted,
-      inside ? 2.15 - day * 0.92 : config.woods ? 1.57 : 1.28,
+      inside ? 2.15 - day * 0.92 : config.woods ? 1.34 : 1.18,
       3.8,
       dt,
     )
     uniforms.exposure.value = adapted
-    key.intensity = inside ? 0.41 + day * 2.35 : 1.67
+    const shaft = uniforms.scatter.value
+    shaft.z = 0
+    if (config.woods && config.quality >= 80) {
+      shaft.set(14, 11, -32).applyQuaternion(camera.quaternion.clone().invert())
+      const front = -shaft.z / 36
+      shaft.applyMatrix4(camera.projectionMatrix)
+      shaft.set(
+        shaft.x * 0.5 + 0.5,
+        shaft.y * 0.5 + 0.5,
+        T.MathUtils.smoothstep(front, 0.76, 0.98),
+      )
+    }
+    key.intensity = inside ? 0.52 + day * 2.91 : config.woods ? 0.81 : 1.55
     arms.environmentIntensity = inside ? 0.24 + day * 0.61 : 0.74
+    rimLight.color.set(config.woods ? 0xffd5ab : 0xffedce)
     const keyAngle = camera.rotation.y - 0.6
     key.position.set(Math.sin(keyAngle) * 2, 2, Math.cos(keyAngle) * 2)
     rimLight.position.set(-Math.sin(keyAngle), 1, -Math.cos(keyAngle))
     rimLight.intensity =
-      (inside ? 0.95 + day * 2.17 : 1.55) + burst.intensity * 0.116
+      (inside ? 1.3 + day * 2.17 : config.woods ? 2.36 : 1.63) +
+      burst.intensity * 0.116
     uniforms.clock.value = t
     uniforms.lens.value = +config.lens
     uniforms.dotEnabled.value = +(config.dot && aim < 0.7 && !lost)

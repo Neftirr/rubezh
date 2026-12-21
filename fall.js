@@ -4,7 +4,14 @@ const V = T.Vector3,
 
 // Fixed-step position based dynamics. The articulated joints inherit the
 // current animation pose and settle against floor, walls and cover.
-export function collapse(bone, rifle, bounds, incoming, velocity) {
+export function collapse(
+  bone,
+  rifle,
+  bounds,
+  incoming,
+  velocity,
+  height = () => 0,
+) {
   const joints = [],
     links = [],
     nodes = {}
@@ -86,7 +93,7 @@ export function collapse(bone, rifle, bounds, incoming, velocity) {
       const { pos, old, r } = j
       delta
         .subVectors(pos, old)
-        .multiplyScalar(pos.y < r + 0.002 ? 0.69 : 0.991)
+        .multiplyScalar(pos.y < height(pos.x, pos.z) + r + 0.002 ? 0.69 : 0.991)
       old.copy(pos)
       pos.add(delta)
       pos.y -= 9.81 / 8100
@@ -102,7 +109,7 @@ export function collapse(bone, rifle, bounds, incoming, velocity) {
         B.pos.addScaledVector(delta, -B.inv)
       }
       for (let { pos, r } of joints) {
-        pos.y = Math.max(r, pos.y)
+        pos.y = Math.max(height(pos.x, pos.z) + r, pos.y)
         for (let b of nearby) {
           b.clampPoint(pos, closest)
           delta.subVectors(pos, closest)

@@ -17,7 +17,12 @@ export async function loadModels(renderer, woods, hall, progress) {
   const loader = new GLTFLoader()
     .setKTX2Loader(basis)
     .setMeshoptDecoder(MeshoptDecoder)
-  const woodland = ['dead_tree_trunk_02', 'tree_stump_01', 'rock_09']
+  const woodland = [
+    'dead_tree_trunk_02',
+    'tree_stump_01',
+    'rock_09',
+    'bark_debris_01',
+  ]
   const industry = [
     'industrial_storage_cart',
     'portable_generator',
@@ -33,13 +38,14 @@ export async function loadModels(renderer, woods, hall, progress) {
     ...industry.slice(0, 3),
   ]
   const indoor = [
+    'painted_wooden_chair_01',
     'wooden_military_crate',
     'covered_car',
     'trashbag',
     'grass_medium_01',
     ...industry.slice(3),
   ]
-  const outside = ['concrete_road_barrier_02']
+  const outside = ['modular_chainlink_fence', 'concrete_road_barrier_02']
   const files = [...common]
   if (woods !== false) files.push(...infected, ...woodland)
   if (woods !== true) {
@@ -65,6 +71,10 @@ export async function loadModels(renderer, woods, hall, progress) {
         gltf.scene.traverse((o) => {
           if (!o.isMesh) return
           o.castShadow = o.receiveShadow = true
+          if (name === 'painted_wooden_chair_01') {
+            o.material.color.set(0x736c5c)
+            o.material.roughness = 0.91
+          }
           if (o.material.map) o.material.map.anisotropy = 4
         })
         library[name] = gltf
@@ -81,6 +91,7 @@ export function prop(scene, name, x, y, z, w, h, d, angle = 0) {
     if (o.isMesh)
       o.userData.surface = [
         'wooden_military_crate',
+        'painted_wooden_chair_01',
         'dead_tree_trunk_02',
         'tree_stump_01',
       ].includes(name)
@@ -96,11 +107,14 @@ export function prop(scene, name, x, y, z, w, h, d, angle = 0) {
           ? 'metal'
           : 'stone'
   })
-  const box = new T.Box3().setFromObject(model),
+  // Fit actual transformed vertices once per asset, including authored offsets.
+  const source = library[name]
+  const box = (source.bounds ??= new T.Box3().setFromObject(model, true)),
     sz = box.getSize(new T.Vector3())
   const group = new T.Group()
-  box.getCenter(model.position).negate()
-  model.position.y = -box.min.y
+  const pivot = box.getCenter(new T.Vector3())
+  pivot.y = box.min.y
+  model.position.sub(pivot)
   group.add(model)
   group.scale.set(w / sz.x, h / sz.y, d / sz.z)
   group.rotation.y = angle

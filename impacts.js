@@ -64,13 +64,96 @@ function crater(kind) {
     ring(28, '#060605')
   }, 256)
 }
+// The scenery is static. Reuse local bounds for repeated props and reject
+// groups of adjacent triangles before testing the actual visible faces.
+function sceneryTrace(meshes) {
+  const regions = new Map(),
+    large = [],
+    small = []
+  const a = new V(),
+    b = new V(),
+    c = new V(),
+    hit = new V(),
+    local = new T.Ray()
+  const caster = new T.Raycaster()
+  for (const mesh of meshes) {
+    const g = mesh.geometry,
+      pos = g.attributes.position
+    if (
+      !g.index ||
+      g.index.count < 2400 ||
+      Array.isArray(mesh.material) ||
+      mesh.isInstancedMesh ||
+      mesh.isSkinnedMesh ||
+      g.drawRange.count !== Infinity
+    ) {
+      small.push(mesh)
+      continue
+    }
+    if (!regions.has(g)) {
+      const blocks = []
+      if (!g.boundingBox) g.computeBoundingBox()
+      for (let start = 0; start < g.index.count; start += 384) {
+        const box = new T.Box3(),
+          end = Math.min(start + 384, g.index.count)
+        for (let i = start; i < end; i++)
+          box.expandByPoint(a.fromBufferAttribute(pos, g.index.getX(i)))
+        blocks.push({ box, start, end })
+      }
+      regions.set(g, blocks)
+    }
+    large.push({
+      mesh,
+      blocks: regions.get(g),
+      inverse: mesh.matrixWorld.clone().invert(),
+    })
+  }
+  return (origin, dir, far = 85) => {
+    caster.set(origin, dir)
+    caster.far = far
+    let nearest = caster.intersectObjects(small, false)[0]
+    let best = nearest?.distance ?? far
+    for (const { mesh, blocks, inverse } of large) {
+      local.copy(caster.ray).applyMatrix4(inverse)
+      const g = mesh.geometry
+      if (!local.intersectsBox(g.boundingBox)) continue
+      const pos = g.attributes.position,
+        idx = g.index,
+        side = mesh.material.side
+      for (const { box, start, end } of blocks) {
+        if (!local.intersectsBox(box)) continue
+        for (let i = start; i < end; i += 3) {
+          a.fromBufferAttribute(pos, idx.getX(i))
+          b.fromBufferAttribute(pos, idx.getX(i + 1))
+          c.fromBufferAttribute(pos, idx.getX(i + 2))
+          const touched =
+            side === T.BackSide
+              ? local.intersectTriangle(c, b, a, true, hit)
+              : local.intersectTriangle(a, b, c, side !== T.DoubleSide, hit)
+          if (!touched) continue
+          hit.applyMatrix4(mesh.matrixWorld)
+          const distance = hit.distanceTo(origin)
+          if (distance > best) continue
+          best = distance
+          nearest = {
+            object: mesh,
+            point: hit.clone(),
+            distance,
+            face: { normal: T.Triangle.getNormal(a, b, c, new V()) },
+          }
+        }
+      }
+    }
+    return nearest
+  }
+}
 export function surfaces(scene) {
   const meshes = []
   scene.updateMatrixWorld(true)
   scene.traverse((o) => {
     if (o.isMesh && !o.userData.decor && !o.material.transparent) meshes.push(o)
   })
-  const cast = new T.Raycaster(),
+  const trace = sceneryTrace(meshes),
     flat = new T.PlaneGeometry(1, 1)
   const styles = {}
   for (let k of ['stone', 'wood', 'metal']) {
@@ -106,11 +189,6 @@ export function surfaces(scene) {
   })
   let slot = 0,
     puff = 0
-  function trace(origin, dir, far = 85) {
-    cast.set(origin, dir)
-    cast.far = far
-    return cast.intersectObjects(meshes, false)[0]
-  }
   function impact(info, dir) {
     const { point, face, object } = info
     const n = face.normal.clone().transformDirection(object.matrixWorld)

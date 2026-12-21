@@ -1,3 +1,4 @@
+import { gantry } from './foundry.js'
 import * as T from './assets/three.module.min.js'
 import { prop } from './models.js'
 import { paint, glow } from './world.js'
@@ -16,8 +17,8 @@ export function hall({
   steel,
   rust,
 }) {
-  const plaster = surface('damaged_plaster', 0xd6cfc3),
-    painted = surface('damaged_plaster', 0xd8e7ff)
+  const plaster = surface('damaged_plaster', 0xbbb9b3),
+    painted = surface('worn_cracked_plaster', 0xe6e1d6)
   const scrap = surface('rusty_painted_metal', 0x726857, 0.62, 0.22)
   scrap.name = 'scrap'
   const slabs = surface('concrete_debris', 0xb7af9c)
@@ -99,7 +100,7 @@ export function hall({
   }
   // Loose cable tails, old fasteners and chips around the door jambs.
   for (const [x, z] of [
-    [0, 14],
+    [-10, 14],
     [9, 14],
     [-2, -2],
     [6, -2],
@@ -165,11 +166,43 @@ export function hall({
         box(x * 1.63 - side * 1.55, 3.5, i + k, 0.13, 2, 0.84, steel)
     }
   }
-  cross(
-    14,
-    [0, 9, -10].sort((a, b) => a - b),
-    painted,
-  )
+  // The missing partition exposes the gantry from both ends.
+  wall(-13.55, 14, 4.9, 0.54, painted)
+  wall(-6.86, 14, 4.06, 0.54, painted)
+  wall(4.81, 14, 6.12, 0.54, painted)
+  wall(13.04, 14, 5.92, 0.54, painted)
+  for (const x of [-10, 9]) box(x, 3.8, 14, 2.24, 2, 0.54, plaster)
+  gantry({ scene, bake, box, block, surface, rand, rust, steel, pipe, slabs })
+  for (const [x, z] of [
+    [1.75, 14],
+    [-4.82, 14],
+    [-0.89, -2],
+    [2.12, -15],
+  ]) {
+    const s = x === -4.82 ? -1 : 1
+    for (let i = 0; i < 34; i++) {
+      const length =
+        0.11 + 0.27 * (0.5 + 0.5 * Math.cos(i * 13.8)) + 0.09 * rand()
+      const g = new T.BoxGeometry(length, 0.139, 0.55, 2, 2, 1),
+        p = g.attributes.position
+      for (let j = 0; j < p.count; j++)
+        p.setY(
+          j,
+          p.getY(j) + 0.014 * Math.sin(17 * p.getX(j) + 33 * p.getZ(j) + i),
+        )
+      g.computeVertexNormals()
+      bake(
+        g.rotateZ(0.09 * rand()),
+        i % 4 ? brick : concrete,
+        x - s * length * 0.31,
+        0.07 + i * 0.14,
+        z,
+        1.31,
+      )
+    }
+    for (let j = 0; j < 4; j++)
+      pipe(x - 0.12 * s, 0.46 + j * 0.96, z, 0.011, 0.59, rust, 'x')
+  }
   cross(-2, [-11, -2, 6, 12], plaster)
   cross(-15, [-9, 1, 9], painted)
   for (let [x, z, len] of [
@@ -185,29 +218,16 @@ export function hall({
     wall(x, z, 0.49, len, rand() > 0.5 ? painted : plaster)
     pipe(x - 0.37, 2.34, z + len / 2 - 0.2, 0.071, 4.68)
   }
-  // Loose cables, conduit clips and switch boxes in the entry bay
-  for (let x of [-4.54, 4.52]) {
-    pipe(x, 2.1, 14.37, 0.043, 4.2, scrap)
-    pipe(x - 0.13, 2.1, 14.37, 0.017, 4.2, rust)
-    for (let y of [0.56, 1.68, 3.8])
-      box(x - 0.056, y, 14.37, 0.26, 0.039, 0.127, steel)
-    box(x - 0.04, 2.47, 14.46, 0.46, 0.59, 0.19, scrap)
-    box(x - 0.04, 2.5, 14.55, 0.405, 0.51, 0.04, steel)
-    for (let j = 0; j < 5; j++)
-      box(x - 0.04, 2.62 - 0.033 * j, 14.579, 0.255, 0.014, 0.025, dark)
+  for (let y of [2.28, 2.39]) {
+    pipe(4.42, y, 14.355, 0.032, 5.01, rust, 'x')
+    for (let x of [2.31, 5.21]) pipe(x, y, 14.355, 0.045, 0.086, steel, 'x')
   }
-  for (let h of [3.38, 3.51]) {
-    pipe(0.002, h, 14.39, 0.046, 10.22, rust, 'x')
-    for (let x = -4; x < 5; x += 1.3)
-      pipe(x, h, 14.39, 0.061, 0.041, steel, 'x')
-  }
-  wire(-4.52, 3.38, 14.41, -1.15, 3.42, 14.43, 1.21)
-  wire(-4.52, 3.38, 14.41, -1.15, 3.42, 14.43, 0.95)
   // Alternating roof slabs and broken skylights
   for (let z = -20; z <= 20; z += 4) {
     box(0, 4.47, z, 32, 0.52, 0.33, concrete)
     for (let x of [-12, -4, 4, 12]) {
       if (
+        (z === 12 && (x === 4 || x === -4)) ||
         (z === 16 && x === -4) ||
         (z === 8 && x === -4) ||
         (z === 0 && x === 4) ||
@@ -232,12 +252,12 @@ export function hall({
     for (let a of [0, 0.28]) pipe(x + a, 3.96, 0, 0.095, 44, rust, 'z')
     wire(x, 4, 14, x + 1.22, 4, -2, 1.33 + rand() * 2.2)
   }
-  for (let z of [-17, -10, -4, 1, 8, 16]) {
+  for (let z of [-17, -10, -4, 1, 6, 19]) {
     wire(-16, 4.15, z, 16, 4.3, z + 2, 1.2 + rand() * 2.7)
     wire(-16, 4.15, z, 16, 4.3, z + 2, 1.8 + rand() * 2.7)
   }
-  // Damaged conveyor trench and sleepers
-  for (let x of [-1.12, 1.12]) {
+  // Broken tracks below the gallery
+  for (let x of [10.33, 12.57]) {
     box(x, 0.012, 6, 0.067, 0.039, 15, rust)
     for (let i = 0; i < 20; i++)
       box(x, 0.017, i * 0.75 - 0.96, 0.33, 0.041, 0.134, scrap)
@@ -257,15 +277,18 @@ export function hall({
       )
     block(x, z, 1.32, count * 0.46, 0.7)
   }
-  prop(scene, 'old_military_compressor', -2.67, 0, 15.2, 0.81, 1.53, 2.18, 1.38)
-  block(-2.67, 15.2, 2.16, 1.53, 1.09)
-  prop(scene, 'barrel_stove', -4.39, 0, 15.62, 0.76, 1.12, 0.76, 0.44)
-  block(-4.39, 15.62, 0.7, 1.1, 0.7)
-  for (const z of [14.37, 6.32, -5.61])
-    prop(scene, 'industrial_caged_sconce', 1.62, 2.18, z, 0.28, 0.52, 0.28, 0)
+  prop(scene, 'old_military_compressor', -8.52, 0, 15.2, 0.81, 1.53, 2.18, 1.53)
+  block(-8.52, 15.2, 2.16, 1.53, 0.89)
+  prop(scene, 'barrel_stove', -4.39, 0, 16.42, 0.62, 0.97, 0.62, 0.44)
+  block(-4.39, 16.42, 0.58, 0.97, 0.58)
+  for (const [px, pz] of [
+    [2.24, 14.36],
+    [-0.52, -1.64],
+    [2.39, -14.64],
+  ])
+    prop(scene, 'industrial_caged_sconce', px, 2.59, pz, 0.28, 0.52, 0.28)
   for (const [x, z] of [
-    [3, 15.4],
-    [-3.4, 6],
+    [-5.91, 5],
     [0, -9],
   ]) {
     prop(scene, 'industrial_storage_cart', x, 0, z, 1.72, 1.48, 1.18, 0.21)
@@ -315,7 +338,7 @@ export function hall({
     block(x + 0.36, z + 0.12, 1.4, 0.97, 0.92)
   }
   for (let [x, z] of [
-    [-4.7, 16.3],
+    [-6.4, 16.3],
     [5.3, 17],
     [-5, 7],
     [7, 6],
@@ -387,8 +410,8 @@ export function hall({
     o.position.set(x, 1.85, z + 0.279)
     scene.add(o)
   }
-  stencil(2.95, 14, 2.56, 0)
-  stencil(-3.21, 14, 3.1, 0, true)
+  stencil(3.79, 14, 2.37, 0)
+  stencil(-6.81, 14, 3.1, 0, true)
   stencil(1.65, -2, 4.9, 1, false)
   stencil(-5.4, -2, 2.42, 2)
   stencil(-3, -15, 3.45, 4)
@@ -421,7 +444,7 @@ export function hall({
     const z = [14, -2, -15][i % 3] + (rand() - 0.5) * 2.34,
       x = rand() * 31 - 15.5,
       r = 0.04 + rand() ** 3 * 0.205
-    if (Math.abs(x) < 1.12) continue
+    if (Math.abs(x) < 1.12 || (z > 10 && x < 0 && x > -4.3)) continue
     let g = new T.DodecahedronGeometry(r * 1.14)
       .scale(0.7, 0.47, 1.04)
       .rotateY(rand() * 6)

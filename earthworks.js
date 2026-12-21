@@ -1,7 +1,17 @@
+import { trenchX, elevation, ruinX } from './valley.js'
 import * as T from './assets/three.module.min.js'
 import { prop } from './models.js'
 
-export function fieldworks({ scene, bake, barrier, rand, surface, wood }) {
+export function fieldworks({
+  scene,
+  bake: place,
+  barrier: bound,
+  rand,
+  surface,
+  wood,
+}) {
+  const bake = (g, m, x, ...args) => place(g, m, trenchX + x, ...args)
+  const barrier = (x, ...args) => bound(trenchX + x, ...args)
   const soil = surface('brown_mud_rocks_01', 0xc6b7a3, 0.89),
     plank = surface('rough_wood', 0x9e8f74),
     canvas = surface('denim_fabric_04', 0xc4ad83),
@@ -138,19 +148,21 @@ export function fieldworks({ scene, bake, barrier, rand, surface, wood }) {
       bake(new T.TubeGeometry(path, 13, 0.018, 5), cord, 0, 0, 0)
     }
     for (const [x, z, r] of [
-      [5.92, 12, 0.79],
-      [11, 4, 1.24],
-      [3.1, -11, 1],
+      [4.83, 10.56, 0.84],
+      [13, 3, 1.14],
+      [3, -11, 1],
       [9, -16, 0.69],
-      [2.25, 8, 1.12],
+      [2.25, 8, 1.09],
     ]) {
       const size = r * (0.84 + rand() * 0.24)
+      if (s > 0 && z === 8) continue
+      const y = elevation(s * x, z)
       if (r > 1)
         prop(
           scene,
           'tree_stump_01',
           s * x,
-          -0.05,
+          y - 0.062,
           z,
           1.47 * size,
           0.68 * size,
@@ -162,30 +174,34 @@ export function fieldworks({ scene, bake, barrier, rand, surface, wood }) {
           scene,
           'rock_09',
           s * x,
-          -0.09,
+          y - 0.098,
           z,
           size,
           0.55 * size,
           1.64 * size,
           rand() * 6,
         )
-      barrier(s * x, z, 0.94 * size, 0.92 * size, 0.5 * size)
+      bound(s * x, z, 0.94 * size, 0.92 * size, 0.5 * size)
     }
+    const lz = s > 0 ? -9 : 9.33,
+      lx = s > 0 ? 10.4 : -7.2
     prop(
       scene,
       'dead_tree_trunk_02',
-      s * 7.2,
-      -0.12,
-      8.35,
+      lx,
+      elevation(lx, lz) - 0.18,
+      lz,
       4.68,
       1.06,
       1.08,
       s * 0.13,
     )
-    barrier(s * 7.2, 8.35, 4.2, 0.7, 0.74)
-    for (let i = 0; i < 4; i++) bag(s * (3 + 0.78 * i), 0.105, 5.69, 0.06)
-    for (let i = 0; i < 3; i++) bag(s * (3.46 + 0.78 * i), 0.322, 5.69, 0.06)
-    barrier(4.14 * s, 5.69, 3.18, 0.44, 0.46)
+    bound(lx, lz, 4.2, 0.7, 0.74)
+    for (let i = 0; i < 4; i++)
+      bag(ruinX - trenchX + s * (3 + 0.78 * i), 0.105, 5.69, 0.06)
+    for (let i = 0; i < 3; i++)
+      bag(ruinX - trenchX + s * (3.46 + 0.78 * i), 0.322, 5.69, 0.06)
+    bound(ruinX + 4.14 * s, 5.69, 3.18, 0.44, 0.46)
     for (let i = 0; i < 2; i++)
       bake(
         new T.BoxGeometry(0.13, 0.05, 5),

@@ -113,7 +113,7 @@ export function game(cfg, end, renderer) {
     since = 5,
     queued = 0,
     swap = -1
-  const charge = () => (pistol ? 1.83 : 2.26)
+  const charge = () => (pistol ? 2.02 : 2.41)
   function springs(dt) {
     // Substep for stable recovery even during a long browser frame.
     for (let n = Math.ceil(dt * 165), i = 0; i < n; i++) {
@@ -155,15 +155,17 @@ export function game(cfg, end, renderer) {
       f.age -= dt
       f.obj.visible = f.age > 0
       let p = f.obj.position
-      if (p.y < 0.014 && f.v.length() < 0.32) continue
+      if (f.v.lengthSq() < 0.1024 && p.y < yard.height(p.x, p.z) + 0.014)
+        continue
       f.v.y -= 9.81 * dt
       p.addScaledVector(f.v, dt)
       f.obj.rotation.z += dt * 18
       f.obj.rotation.x += dt * 11
-      if (p.y < 0.013) {
+      const floor = yard.height(p.x, p.z) + 0.013
+      if (p.y < floor) {
         if (f.v.y < -3 && f.obj.geometry === casing)
           noise(7900, 0.094, 0.1, 0, 0.55)
-        p.y = 0.013
+        p.y = floor
         f.v.y *= -0.42
         f.v.x *= 0.57
         f.v.z *= 0.57
@@ -270,7 +272,7 @@ export function game(cfg, end, renderer) {
             break
         }
       }
-      b.body.position.set(x, 0, z)
+      b.body.position.set(x, yard.height(x, z), z)
       b.body.rotation.set(0, Math.PI, 0, 'YXZ')
       b.reset()
       Object.assign(b, {
@@ -365,7 +367,21 @@ export function game(cfg, end, renderer) {
     for (let b of yard.bounds)
       if (ray.intersectBox(b, scratch))
         d = Math.min(d, scratch.distanceTo(origin))
-    if (dir.y < 0) d = Math.min(d, -origin.y / dir.y)
+    if (dir.y < 0) {
+      // Check the near ground for lowering the weapon, and the deck for
+      // sight lines that cross the stairs lengthwise.
+      if (cfg.hall || cfg.woods) {
+        const far = Math.min(d, cfg.hall ? 40 : 2)
+        for (let t = 0.1; t < far; t += t < 2 ? 0.1 : 0.32) {
+          if (
+            origin.y + t * dir.y <=
+            yard.height(origin.x + t * dir.x, origin.z + t * dir.z)
+          )
+            return t
+        }
+      }
+      if (!cfg.woods) d = Math.min(d, -origin.y / dir.y)
+    }
     return d
   }
 
@@ -423,7 +439,12 @@ export function game(cfg, end, renderer) {
       victim.wait = Math.max(0.21, victim.wait + 0.21)
       noise(380, 0.14, 0.8, 0.046)
       if (victim.life <= 0) {
-        victim.collapse = victim.falling(yard.bounds, dir, victim.velocity)
+        victim.collapse = victim.falling(
+          yard.bounds,
+          dir,
+          victim.velocity,
+          yard.height,
+        )
         points++
         if (points === total) ending = 1.64
         else if (zombie && points % 5 === 0) intermission = 4
@@ -499,7 +520,7 @@ export function game(cfg, end, renderer) {
         b.collapse(dt)
         continue
       }
-      let eyePos = p.clone().setY(1.39),
+      let eyePos = p.clone().setY(p.y + 1.39),
         dir = camera.position.clone().sub(eyePos),
         dist = dir.length()
       dir.normalize()
@@ -583,7 +604,7 @@ export function game(cfg, end, renderer) {
             const q = p.clone()
             move(q, a * 2, c * 2, 0.34)
             const away = q.distanceTo(player)
-            q.y = 1.2
+            q.y = yard.height(q.x, q.z) + 1.2
             const back = camera.position.clone().sub(q)
             const score =
               (wall(q, back.normalize()) < away - 0.4 ? 5 : 0) +
@@ -719,12 +740,21 @@ export function game(cfg, end, renderer) {
           noise(2230, 0.19, gain * 0.16, 0.02, pan)
         }
       }
+      p.y = yard.height(p.x, p.z)
       b.animate(
         dt,
         speed,
         b.duck,
         b.flash.visible,
-        dist > 4 && dist < 15 && seen ? b.side : 0,
+        speed > 0.08 && seen
+          ? clamp(
+              (b.velocity.z * Math.sin(b.body.rotation.y) -
+                b.velocity.x * Math.cos(b.body.rotation.y)) /
+                Math.max(0.45, speed),
+              -1,
+              1,
+            )
+          : 0,
         b.rest,
         b.wind,
       )
@@ -769,6 +799,7 @@ export function game(cfg, end, renderer) {
     velocity.lerp(direction.multiplyScalar(speed), 1 - Math.exp(-dt * 12))
     let before = player.clone()
     move(player, velocity.x * dt, velocity.z * dt, 0.34)
+    player.y = yard.height(player.x, player.z)
     if (
       bots.some((b) => b.life > 0 && b.body.position.distanceTo(player) < 0.65)
     )
@@ -785,6 +816,7 @@ export function game(cfg, end, renderer) {
     camera.position.copy(player)
     move(camera.position, side * Math.cos(yaw), -side * Math.sin(yaw), 0.13)
     camera.position.y =
+      player.y +
       1.54 -
       0.59 * crouch +
       0.046 * bob * Math.sin(stride * 2) +
@@ -827,10 +859,10 @@ export function game(cfg, end, renderer) {
       for (const [phase, hz, vol] of [
         [0.205, 3400, 0.33],
         [0.24, 1020, 0.39],
-        [0.49, 380, 0.21],
+        [0.44, 380, 0.21],
         [0.7, 890, 0.58],
         [0.72, 2750, 0.37],
-        [0.814, 4800, 0.36],
+        [0.818, 4800, 0.36],
         [0.87, 1750, 0.51],
       ]) {
         const left = charge() * (1 - phase)
@@ -850,7 +882,12 @@ export function game(cfg, end, renderer) {
       tilt = S(t, 0.07, 0.29) - S(t, 0.665, 0.945),
       rest = 1 - aim
     const dip = Math.sin(Math.PI * S(t, 0.22, 0.71))
-    const pull = Math.sin(Math.PI * S(t, 0.76, 0.915))
+    const pull = ammo ? 0 : Math.sin(Math.PI * S(t, 0.769, 0.919))
+    const lower = S(t, 0.322, 0.48) - S(t, 0.52, 0.67)
+    const gaze = (S(t, 0, 0.24) - S(t, 0.71, 0.99)) * motion
+    camera.rotation.x -= 0.105 * gaze
+    camera.rotation.z += 0.032 * gaze
+    camera.updateMatrixWorld()
     const nearby = wall(camera.position, camera.getWorldDirection(new V()))
     low = damp(
       low,
@@ -866,34 +903,38 @@ export function game(cfg, end, renderer) {
       sy = lagY * (0.22 - 0.19 * aim)
     const breathe =
       motion * (0.0028 * Math.sin(time * 2.1) + 0.00085 * Math.sin(time * 3.1))
+    const carry = bob * rest * (1 - cycle)
     weapon.position.set(
-      rest * (pistol ? 0.053 : 0.102) -
+      rest * (pistol ? 0.028 : 0.067) -
         sx +
         bob * 0.026 * Math.sin(stride - 0.47) +
-        cycle * (pistol ? 0.073 : 0.011) -
+        cycle * (pistol ? 0.142 : 0.106) -
         tilt * 0.025 +
         dip * 0.013 -
         pull * 0.012,
       -0.003 -
-        rest * (pistol ? 0.061 : 0.089) -
+        carry * 0.078 -
+        rest * (pistol ? 0.054 : 0.098) -
         sy +
         bob * 0.017 * Math.cos(stride * 2 - 0.65) -
         low * 0.14 -
-        (-cycle * (pistol ? 0.139 : 0.139) - seat * 0.014) +
+        (-cycle * (pistol ? 0.094 : 0.136) - seat * 0.009) -
+        lower * 0.069 +
         breathe -
         dip * 0.018 +
         pull * 0.009,
-      (pistol ? -0.345 : -0.386) -
+      (pistol ? -0.324 : -0.393) -
         rest * 0.008 +
         bump * 0.34 +
         low * 0.064 +
-        cycle * (pistol ? -0.065 : -0.055),
+        cycle * (pistol ? -0.067 : -0.104),
     )
     weapon.rotation.set(
       0.037 * rest -
+        carry * 0.093 -
         lagY * 0.225 +
         bump +
-        cycle * 0.128 -
+        cycle * 0.164 -
         dip * 0.072 +
         pull * 0.04 +
         seat * 0.062 -
@@ -901,12 +942,12 @@ export function game(cfg, end, renderer) {
       (pistol ? 0.032 : 0.081) * rest -
         lagX * 0.265 +
         low * 0.56 +
-        tilt * (pistol ? 0.82 : 0.52) +
-        0.076 * dip,
+        tilt * (pistol ? 0.35 : 0.295) +
+        0.028 * dip,
       -0.138 * rest -
         0.26 * lean -
         lagX * 0.52 +
-        -cycle * (pistol ? 0.47 : 0.48) -
+        -cycle * (pistol ? 0.61 : 0.39) -
         dip * 0.092 +
         twist +
         low * 0.43 +
@@ -985,8 +1026,10 @@ export function game(cfg, end, renderer) {
         bounce = Math.max(0, lost - 0.69)
       const impact = Math.exp(-bounce * 9) * Math.sin(24 * bounce)
       camera.position.y = Math.max(
-        0.195,
-        camera.position.y * (1 - fall) + 0.21 * fall + 0.13 * impact,
+        0.195 + yard.height(camera.position.x, camera.position.z),
+        camera.position.y * (1 - fall) +
+          (0.21 + yard.height(camera.position.x, camera.position.z)) * fall +
+          0.13 * impact,
       )
       camera.rotation.z +=
         fallSide *
