@@ -26,6 +26,7 @@ export function hall({
   for (const mat of [plaster, painted]) {
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.stain = { value: slabs.map }
+      shader.uniforms.exposed = { value: brick.map }
       shader.vertexShader =
         'varying vec3 yardPos; varying vec3 yardNorm;\n' +
         shader.vertexShader.replace(
@@ -33,7 +34,7 @@ export function hall({
           '#include <begin_vertex>\nyardPos=position;yardNorm=normal;',
         )
       shader.fragmentShader =
-        'varying vec3 yardPos;varying vec3 yardNorm;uniform sampler2D stain;\n' +
+        'varying vec3 yardPos;varying vec3 yardNorm;uniform sampler2D stain,exposed;\n' +
         shader.fragmentShader.replace(
           '#include <map_fragment>',
           `
@@ -45,6 +46,11 @@ export function hall({
      float leak=1.-smoothstep(.2,1.3,4.4-y-2.8*run+.31*gr);
      float foot=1.-smoothstep(.12,1.1,y-.75*gr);
      float grime=clamp(foot*.61+leak*.52+(.24-gr)*1.32,0.,.85);
+     vec2 wallUV=vec2(u,y);
+     float flakes=texture2D(stain,wallUV*.94).g;
+     float erosion=(.27-gr)*1.23+(.28-flakes)*.65+foot*.12+leak*.13;
+     vec3 masonry=texture2D(exposed,wallUV*.54).rgb;
+     diffuseColor.rgb=mix(diffuseColor.rgb,masonry*.72,smoothstep(.35,.394,erosion));
      diffuseColor.rgb*=mix(vec3(1.),vec3(.18,.16,.13),grime);
      `,
         )
@@ -90,6 +96,56 @@ export function hall({
     const bounce = new T.PointLight(0xffefd8, r, 9, 1.66)
     bounce.position.set(x, 3.5, z)
     scene.add(bounce)
+  }
+  // Loose cable tails, old fasteners and chips around the door jambs.
+  for (const [x, z] of [
+    [0, 14],
+    [9, 14],
+    [-2, -2],
+    [6, -2],
+    [1, -15],
+  ]) {
+    const path = new T.CatmullRomCurve3([
+      new V(x - 1.42, 4.7, z + 0.34),
+      new V(x - 0.75, 3.54, z + 0.34),
+      new V(x + 0.85, 3.23, z + 0.37),
+      new V(x + 1.53, 3.5, z + 0.33),
+      new V(x + 1.67, 1.52, z + 0.39),
+      new V(x + 1.26, 0.08, z + 0.45),
+      new V(x + 1.82, 0.031, z + 1.06),
+      new V(x + 2.55, 0.024, z + 1.26),
+    ])
+    bake(new T.TubeGeometry(path, 64, 0.018, 7), dark, 0, 0, 0)
+    for (const side of [-1, 1]) {
+      for (let j = 0; j < 7; j++)
+        pipe(
+          x + side * 1.103,
+          0.22 + j * 0.392,
+          z + 0.338,
+          0.023,
+          0.042,
+          steel,
+          'z',
+        )
+      for (let i = 0; i < 36; i++) {
+        const a = i * 1.731
+        const chunk = new T.DodecahedronGeometry(
+          0.025 + 0.05 * (1 + Math.cos(i * 13.4)) * 0.5,
+        )
+        chunk.scale(1.47, 0.56, 0.85).rotateY(a)
+        chunk.setIndex(
+          Array.from({ length: chunk.attributes.position.count }, (_, k) => k),
+        )
+        bake(
+          chunk,
+          i % 3 ? slabs : brick,
+          x + side * (1.46 + 0.47 * Math.sin(a)),
+          0.013,
+          z + 0.27 + 0.83 * Math.sin(i * 2.7) ** 4,
+          1.2,
+        )
+      }
+    }
   }
   // Daylight through stripped clerestories
   for (let side of [-1, 1]) {

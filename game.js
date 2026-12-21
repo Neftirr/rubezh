@@ -826,6 +826,8 @@ export function game(cfg, end, renderer) {
       seat = Math.sin(Math.PI * S(t, 0.7, 0.785)),
       tilt = S(t, 0.07, 0.29) - S(t, 0.665, 0.945),
       rest = 1 - aim
+    const dip = Math.sin(Math.PI * S(t, 0.22, 0.71))
+    const pull = Math.sin(Math.PI * S(t, 0.76, 0.915))
     const nearby = wall(camera.position, camera.getWorldDirection(new V()))
     low = damp(
       low,
@@ -846,14 +848,18 @@ export function game(cfg, end, renderer) {
         sx +
         bob * 0.026 * Math.sin(stride - 0.47) +
         cycle * (pistol ? 0.073 : 0.011) -
-        tilt * 0.025,
+        tilt * 0.025 +
+        dip * 0.013 -
+        pull * 0.012,
       -0.003 -
         rest * (pistol ? 0.044 : 0.091) -
         sy +
         bob * 0.017 * Math.cos(stride * 2 - 0.65) -
         low * 0.14 -
         (-cycle * (pistol ? 0.124 : 0.102) - seat * 0.014) +
-        breathe,
+        breathe -
+        dip * 0.018 +
+        pull * 0.009,
       (pistol ? -0.345 : -0.386) -
         rest * 0.008 +
         bump * 0.34 +
@@ -864,17 +870,21 @@ export function game(cfg, end, renderer) {
       0.037 * rest -
         lagY * 0.225 +
         bump +
-        cycle * 0.158 +
+        cycle * 0.128 -
+        dip * 0.072 +
+        pull * 0.04 +
         seat * 0.062 -
         low * 0.51,
       (pistol ? 0.032 : 0.081) * rest -
         lagX * 0.265 +
         low * 0.56 +
-        tilt * (pistol ? 0.87 : 0.47),
+        tilt * (pistol ? 0.72 : 0.455) +
+        0.076 * dip,
       -0.138 * rest -
         0.26 * lean -
         lagX * 0.52 +
-        -cycle * (pistol ? 0.85 : 0.56) +
+        -cycle * (pistol ? 0.76 : 0.52) -
+        dip * 0.092 +
         twist +
         low * 0.43 +
         bob * 0.055 * Math.sin(stride),

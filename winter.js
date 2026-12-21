@@ -1,6 +1,17 @@
+import { conifers } from './canopy.js'
 import * as T from './assets/three.module.min.js'
 const V = T.Vector3
-export function winter({ scene, road, tex, inside, forest, rand, glow, cfg }) {
+export function winter({
+  scene,
+  road,
+  tex,
+  inside,
+  forest,
+  rand,
+  glow,
+  cfg,
+  frost,
+}) {
   const snow = tex('snow_02'),
     relief = tex('snow_02', true)
   const base = road.onBeforeCompile
@@ -21,12 +32,19 @@ export function winter({ scene, road, tex, inside, forest, rand, glow, cfg }) {
    #include <map_fragment>
    vec2 stSnow=vMapUv*.77;
    vec3 ice=texture2D(snow,stSnow).rgb;
-   float n=texture2D(relief,stSnow*.17).r-.5;
+   // Broad drifts, compressed crust and fine crystals at independent scales.
+   vec3 crust=texture2D(relief,stSnow*.67).rgb-.5;
+   vec3 fine=texture2D(relief,stSnow*3.49).rgb-.5;
+   vec3 lumps=texture2D(relief,stSnow*.17).rgb-.5;
+   float n=lumps.r;
+   ice*=.88+.23*crust.g+.26*lumps.g+.13*fine.g;
    float roughIce=texture2D(relief,stSnow).g-.5;
    vec2 w=(vMapUv-9.)*5.333;
    float path=abs(w.x+1.5*sin(w.y*.5));
-   float patchy=sin(w.x*1.41+sin(w.y*1.31))+cos(w.y*1.67+w.x*.56)+.6*sin(3.2*w.y+2.*w.x);
-   float cover=amount*smoothstep(-.45,.46,patchy*.44+3.1*n+1.4*roughIce+smoothstep(.2,3.,path)*.56+${inside ? '-1.14' : forest ? '-.35' : '-.38'});
+   float patchy=sin(.61*w.x+sin(.83*w.y)+n*5.)+.63*cos(w.y*1.07+w.x*.56+crust.y)+.4*sin(2.2*w.y+1.6*w.x+4.*lumps.g);
+   float trail=1.-smoothstep(.07,.26,abs(path-.74+crust.r*.4));
+   patchy-=trail*.79;
+   float cover=amount*smoothstep(-.45,.46,patchy*.44+3.1*n+1.4*roughIce+smoothstep(.2,3.,path)*.56+${inside ? '-1.14' : forest ? '-.065' : '-.17'});
    diffuseColor.rgb=mix(diffuseColor.rgb,ice*vec3(.69,.78,.9),cover);
    `,
         )
@@ -35,10 +53,25 @@ export function winter({ scene, road, tex, inside, forest, rand, glow, cfg }) {
           `
    #include <normal_fragment_maps>
    vec3 snowN=texture2D(relief,stSnow).xyz*2.-1.;
+   snowN.xy+=.32*crust.xy+.19*fine.xy+.32*lumps.xy;
    normal=normalize(mix(normal,tbn*snowN,cover));
    `,
         )
         .replace('wet*(', 'wet*(1.-cover)*(')
+  }
+  if (forest) {
+    const glowLight = new T.Sprite(
+      new T.SpriteMaterial({
+        map: glow,
+        depthWrite: false,
+        transparent: true,
+        color: 0xff621c,
+        blending: T.AdditiveBlending,
+      }),
+    )
+    glowLight.position.set(1.82, 1.99, 4.98)
+    glowLight.scale.setScalar(2.1)
+    scene.add(glowLight)
   }
   const pts = new Float32Array((inside ? 850 : 4800) * 3)
   for (let i = 0; i < pts.length; i += 3) {
@@ -60,15 +93,52 @@ export function winter({ scene, road, tex, inside, forest, rand, glow, cfg }) {
     }),
   )
   scene.add(rain)
+  // Low sheets of snow blow across the ground at different speeds.
+  const powder = new T.Group()
+  if (!inside) scene.add(powder)
+  for (let i = 0; i < 62; i++) {
+    const plume = new T.Sprite(
+      new T.SpriteMaterial({
+        map: glow,
+        depthWrite: false,
+        transparent: true,
+        color: 0xdbebff,
+      }),
+    )
+    plume.scale.set(3 + rand() * 8, 0.31 + rand() * 0.63, 1)
+    plume.position.set(rand() * 40 - 20, 0.15, rand() * 44 - 22)
+    powder.add(plume)
+  }
+  const banks = scene.children.filter((m) => m.userData.drift)
   let t = 0
   return {
     rain,
     weather(dt) {
       amount.value = (cfg.snow ?? 100) / 100
+      frost.value = amount.value * (inside ? 0.11 : 1)
+      for (const b of banks) {
+        b.visible = amount.value > 0.01
+        b.scale.y = Math.max(0.015, amount.value)
+      }
       g.setDrawRange(0, Math.floor((pts.length / 3) * amount.value))
       t += dt
-      rain.position.x = Math.sin(t * 0.66) * 1.25
+      rain.visible = amount.value > 0
+      const gust = 1.1 + Math.sin(t * 0.81) * 0.68 + 0.46 * Math.sin(t * 1.31)
+      powder.children.forEach((p, i) => {
+        const phase = t * 0.94 + i * 4.77
+        p.position.x += dt * gust * (1.9 + (i % 3))
+        if (p.position.x > 21) p.position.x -= 42
+        p.position.y = 0.12 + 0.09 * Math.sin(phase)
+        p.material.opacity =
+          amount.value * gust * (0.064 + 0.052 * Math.sin(phase))
+      })
       for (let i = 1; i < pts.length; i += 3) {
+        pts[i - 1] +=
+          dt *
+          (gust * (0.43 + 0.06 * (i % 9)) +
+            0.33 * Math.sin(pts[i + 1] + t * 2.35)) *
+          (inside ? 0.24 : 1)
+        if (pts[i - 1] > 20) pts[i - 1] -= 40
         pts[i] -= dt * (0.53 + (i % 17) * 0.055)
         if (pts[i] < 0) pts[i] += inside ? 5 : 12
       }
@@ -89,8 +159,8 @@ export function grove({
   fill,
 }) {
   scene.remove(fill)
-  scene.fog = new T.FogExp2(0xc3cdd5, 0.027)
-  scene.backgroundIntensity = 2.3
+  scene.fog = new T.FogExp2(0xb6c4ce, 0.033)
+  scene.backgroundIntensity = 1.65
   scene.environmentIntensity = 0.22
   sun.position.set(-18, 17, -29)
   sun.color.set(0xffdbac)
@@ -215,6 +285,19 @@ export function grove({
       }
       box(side * 1.86, 3.18, z, 0.99, 0.087, 1.36, snow)
     }
+  // A low warning light picks out the side of the arch in the mist.
+  const hot = new T.MeshBasicMaterial({ color: new T.Color(5, 0.72, 0.13) })
+  const cage = new T.MeshStandardMaterial({ color: 0x252326, metalness: 0.67 })
+  const flare = new T.PointLight(0xff6722, 9, 5.6)
+  flare.position.set(1.82, 1.97, 5.03)
+  scene.add(flare)
+  for (const [h, r, y, m] of [
+    [0.23, 0.073, 1.99, hot],
+    [0.064, 0.095, 1.85, cage],
+    [0.045, 0.098, 2.13, cage],
+  ]) {
+    bake(new T.CylinderGeometry(r, r, h, 12), m, 1.82, y, 4.87)
+  }
   const unit = new V(0, 1, 0)
   const twig = new T.MeshStandardMaterial({ color: 0x39352c })
   const rods = []
@@ -228,18 +311,32 @@ export function grove({
       ),
     )
   }
+  const crowns = conifers(scene)
   function tree(x, z, near) {
     let r = 0.12 + rand() * 0.21,
       h = rand() < 0.13 ? 1 + rand() * 4 : 10 + rand() * 14
-    const g = new T.CylinderGeometry(r * 0.39, r, h, near ? 10 : 6, 4)
+    const g = new T.CylinderGeometry(
+      r * 0.39,
+      r,
+      h,
+      near ? 13 : 6,
+      near ? 14 : 4,
+    )
     const p = g.attributes.position,
       uv = g.attributes.uv
     let lean = (rand() - 0.5) * h * 0.11
     for (let i = 0; i < p.count; i++) {
       let u = uv.getY(i)
-      p.setX(i, p.getX(i) + u * lean)
+      const radius =
+        1 +
+        0.39 * Math.exp(-u * 32) +
+        0.078 * Math.sin(uv.getX(i) * Math.PI * 10 + u * 3)
+      p.setX(i, p.getX(i) * radius + u * lean + 0.06 * Math.sin(u * 11))
+      p.setZ(i, p.getZ(i) * radius + 0.044 * Math.sin(u * 13))
       uv.setY(i, (u * h) / 2.5)
     }
+    g.computeVertexNormals()
+    crowns.add(x, z, h, lean, near)
     bake(g, bark, x, h / 2 - 0.08, z, 0)
     if (near) barrier(x, z, r * 1.65, r * 1.65, h)
     for (let i = 0; i < (near ? 23 : 9); i++) {
@@ -278,8 +375,13 @@ export function grove({
         bounds.some((b) => b.distanceToPoint(new V(x, 0, z)) < 1.6)
       )
         continue
-      tree(x, z, true)
+      tree(
+        x + Math.sin(z * 30 + x) * 0.44,
+        z + Math.cos(x * 7 - z) * 0.44,
+        true,
+      )
     }
+  crowns.finish()
   for (let i = 0; i < 1550; i++) {
     let x = rand() * 35 - 17,
       z = rand() * 46 - 23
@@ -296,17 +398,25 @@ export function grove({
   rods.forEach((m, i) => brush.setMatrixAt(i, m))
   brush.userData.decor = true
   scene.add(brush)
-  for (let i = 0; i < 330; i++) {
+  for (let i = 0; i < 565; i++) {
     const a = rand() * 6.28,
       r = 3.7 + rand() * 4
+    const size = 0.04 + 0.205 * rand() ** 2
+    const stone = new T.DodecahedronGeometry(size, i % 5 === 0 ? 1 : 0)
+    const p = stone.attributes.position
+    for (let k = 0; k < p.count; k++) {
+      const n = 1 + 0.22 * Math.sin(31 * p.getX(k) + 26 * p.getZ(k))
+      p.setXYZ(k, p.getX(k) * n, p.getY(k) * 0.66, p.getZ(k) * 1.3 * n)
+    }
+    stone.computeVertexNormals()
+    stone.setIndex(Array.from({ length: p.count }, (_, k) => k))
     bake(
-      new T.BoxGeometry(0.13 + rand() * 0.31, 0.11 + rand() * 0.25, 0.24)
-        .rotateX(rand())
-        .rotateY(a),
-      i % 3 ? brick : concrete,
+      stone.rotateY(a),
+      i % 4 ? brick : concrete,
       Math.cos(a) * r,
-      0.015,
+      0.002,
       Math.sin(a) * r,
+      1.5,
     )
   }
 }

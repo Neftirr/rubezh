@@ -3,7 +3,14 @@ import { GLTFLoader } from './assets/GLTFLoader.js'
 import { KTX2Loader } from './assets/KTX2Loader.js'
 import { MeshoptDecoder } from './assets/meshopt_decoder.module.js'
 export const library = {}
-export async function loadModels(renderer) {
+export const infected = [
+  'ragged',
+  'runner',
+  'green_sweater',
+  'rotten_suit',
+  'brute',
+]
+export async function loadModels(renderer, woods) {
   const basis = new KTX2Loader()
     .setTranscoderPath('assets/')
     .detectSupport(renderer)
@@ -23,9 +30,18 @@ export async function loadModels(renderer) {
     'grass_medium_01',
   ]
   await Promise.all(
-    models.map(async (name, i) => {
+    (woods === true
+      ? ['rifle', 'service_pistol', ...infected]
+      : woods === false
+        ? models
+        : models.concat(infected)
+    ).map(async (name) => {
       const gltf = await loader.loadAsync(
-        'assets/' + name + (i < 3 ? '.glb' : '/scene.gltf'),
+        'assets/' +
+          name +
+          (models.slice(0, 3).includes(name) || infected.includes(name)
+            ? '.glb'
+            : '/scene.gltf'),
       )
       gltf.scene.traverse((o) => {
         if (!o.isMesh) return

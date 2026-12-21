@@ -1,4 +1,4 @@
-# РУБЕЖ • 0.4.0
+# РУБЕЖ • 0.5.0
 
 [Играть в «Рубеж»](https://neftirr.github.io/rubezh/)
 
@@ -42,6 +42,7 @@
 
 ## Устройство
 
+- `canopy.js` формирует ярусы ветвей сосен и елей.
 - `winter.js` создаёт лес, руины, снегопад и смешивание материалов грунта.
 - `world.js` вместе с `hall.js` строит промышленный двор и цех, объединяет статическую геометрию, задаёт зоны столкновений и освещение.
 - `actors.js` управляет оружием и скелетом ботов, создаёт геометрию рук. `models.js` загружает 3D-модели.
@@ -54,10 +55,13 @@
 
 ## Ресурсы
 
+- Генерация хвойных ветвей и атласа снега в `canopy.js` адаптирована из предоставленной версии [«Минус 34»](https://github.com/imperatoranton/severny-les/blob/main/minus-34.html). Подход к смешиванию слоёв снега и моделированию позёмки также основан на этой игре.
+- Пять моделей заражённых с анимациями из [3D Zombies Pack от Polyy.AI](https://polyyai.itch.io/3d-zombies-pack), CC0. Текстуры перекодированы в JPEG. Лицензия в `assets/zombies-LICENSE.txt`. Модели загружаются только при запуске леса.
+
 - [Three.js r172](https://github.com/mrdoob/three.js/tree/r172) с загрузчиками GLTFLoader, KTX2Loader и утилитами. Лицензия MIT в `assets/three-LICENSE.txt`.
 - [Oswald](https://github.com/google/fonts/tree/main/ofl/oswald), лицензия в `assets/OFL.txt`.
 - [Poly Haven](https://polyhaven.com) — [бетон](https://polyhaven.com/a/concrete_wall_004), [кирпич](https://polyhaven.com/a/brick_wall_04), [асфальт](https://polyhaven.com/a/worn_asphalt), [ржавый металл](https://polyhaven.com/a/rusty_metal_02), [профнастил](https://polyhaven.com/a/corrugated_iron_02), [небо](https://polyhaven.com/a/kloofendal_overcast_puresky). Текстуры преобразованы в WebP.
-- Фон меню сгенерирован для проекта. Стены, помещения и часть реквизита построены программно. Референсный ролик в сборку не входит.
+- Фон меню снят в игровом движке на карте «Лес». Стены, помещения и часть реквизита построены программно. Референсный ролик в сборку не входит.
 
 - [Солдат с анимациями Mixamo из примера Three.js](https://threejs.org/examples/webgl_animation_skinning_blending.html). В игре поверх анимаций рассчитываются позы рук и повороты корпуса.
 - [Service Pistol от Poly Haven](https://polyhaven.com/a/service_pistol) и [Assault Rifle от Tevy](https://tevy.dev/models/assault-rifle), CC0.

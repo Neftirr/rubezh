@@ -48,6 +48,8 @@
       <div id="damage"></div>
     </div>
     <main id="menu">
+      <div class="vista" aria-hidden="true"></div>
+      <canvas id="flurry" aria-hidden="true"></canvas>
       <header>
         <div class="brand">
           <svg viewBox="0 0 44 32">
@@ -61,10 +63,10 @@
               stroke="none"
               d="M26 30 36 10l5 10-5 10z"
             /></svg
-          >CAM-01
+          >СЕВЕР <b>04</b>
         </div>
         <div class="tools">
-          <span class="rec"><i></i> REC</span
+          <span class="rec">−34 °C</span
           ><button id="sound" aria-label="Звук" title="Звук">
             <svg><use href="#audio" /></svg></button
           ><button id="full" aria-label="На весь экран" title="На весь экран">
@@ -80,13 +82,13 @@
         <div class="objective">Зачистка <b> / </b> 5 противников</div>
         <div class="maps" role="group" aria-label="Локация">
           <button id="level" aria-pressed="true">
-            <img src="assets/shop.jpg" alt="" /><span>Цех 04</span>
+            <small>01</small><span>Цех 04</span>
           </button>
           <button id="yard" aria-pressed="false">
-            <img src="assets/site.jpg" alt="" /><span>Промзона</span>
+            <small>02</small><span>Промзона</span>
           </button>
           <button id="forest" aria-pressed="false">
-            <img src="assets/grove.jpg" alt="" /><span>Лес · Зомби</span>
+            <small>03</small><span>Лес <strong>Зомби</strong></span>
           </button>
         </div>
         <nav>
@@ -106,8 +108,8 @@
         </nav>
       </section>
       <footer>
-        <span><strong>ALPHA</strong> &nbsp; V.0.4.0</span>
-        <div><span id="place">56° 19′ N &nbsp; 44° 00′ E</span> <s></s></div>
+        <span><strong>ALPHA</strong> &nbsp; V.0.5.0</span>
+        <div><span id="place">56° 19′ N &nbsp; 44° 00′ E</span></div>
       </footer>
     </main>
     <div id="loading" hidden>ЗАГРУЗКА СЕКТОРА</div>

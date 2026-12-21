@@ -206,13 +206,48 @@ export function makeYard(scene, mirror, inside, cfg) {
         )
       let a =
         tint * (lo < 0.1 && hi > 0.15 ? 0.38 + 0.62 * Math.min(1, Y / 1.3) : 1)
+      if (m.map && scale && m.metalness < 0.18) {
+        const grain =
+          0.045 * Math.sin(X * 11 + Z * 6 + Y * 43) +
+          0.052 * Math.cos(X * 2 + Z * 3 + Y * 0.6)
+        a *= 0.95 + grain
+      }
       b.c.push(a, a, a)
     }
     for (let i of g.index.array) b.idx.push(base + i)
     g.dispose()
   }
   function box(x, y, z, w, h, d, m, collide = false, tile = 3) {
-    bake(new T.BoxGeometry(w, h, d, 1, collide ? 4 : 1, 1), m, x, y, z, tile)
+    const radius = Math.min(0.045, w * 0.12, d * 0.12, h * 0.12)
+    if (
+      radius > 0.006 &&
+      (collide || (m.map && tile && Math.max(w, h, d) > 0.32))
+    ) {
+      const g = new T.BoxGeometry(w, h, d, 4, 4, 4)
+      const p = g.attributes.position,
+        n = g.attributes.normal
+      const half = new V(w / 2, h / 2, d / 2)
+      const a = new V(),
+        b = new V(),
+        inner = half.clone().addScalar(-radius)
+      const lower = inner.clone().negate()
+      for (let i = 0; i < p.count; i++) {
+        a.fromBufferAttribute(p, i)
+        for (let k of ['x', 'y', 'z'])
+          if (Math.abs(a[k]) > 0 && Math.abs(a[k]) < half[k] * 0.99)
+            a[k] = Math.sign(a[k]) * inner[k]
+        b.copy(a).clamp(lower, inner)
+        a.sub(b).normalize()
+        n.setXYZ(i, a.x, a.y, a.z)
+        const chip = Math.sin((b.x + x) * 47 + (b.y + y) * 19 + (b.z + z) * 73)
+        b.addScaledVector(
+          a,
+          radius * (m.metalness > 0.1 ? 1 : 0.92 + 0.08 * chip),
+        )
+        p.setXYZ(i, b.x, b.y, b.z)
+      }
+      bake(g, m, x, y, z, tile)
+    } else bake(new T.BoxGeometry(w, h, d), m, x, y, z, tile)
     if (collide)
       bounds.push(
         new T.Box3(
@@ -390,6 +425,28 @@ export function makeYard(scene, mirror, inside, cfg) {
           box(X, y + 1.05, Z, rot ? 0.1 : 0.3, 0.08, rot ? 0.3 : 0.1, steel)
         }
       }
+      // Extruded ribs and corner castings read against grazing winter light.
+      for (let side of [-1, 1]) {
+        for (let k = -2.83; k < 2.87; k += 0.235) {
+          if (rot && side === 1) continue
+          box(
+            x + (rot ? k : side * (w * 0.5 + 0.013)),
+            y + 1.33,
+            z + (rot ? side * (d * 0.5 + 0.013) : k),
+            rot ? 0.086 : 0.056,
+            2.38,
+            rot ? 0.056 : 0.086,
+            m,
+          )
+        }
+        for (const edge of [-1, 1])
+          for (const h of [0.11, 2.59]) {
+            const xx = x + side * w * 0.5,
+              zz = z + edge * d * 0.5
+            box(xx, y + h, zz, 0.19, 0.19, 0.19, rust)
+            pipe(xx, y + h, zz + 0.091, 0.047, 0.018, black, 'z')
+          }
+      }
       if (rot) {
         sign(
           x + 2,
@@ -471,6 +528,48 @@ export function makeYard(scene, mirror, inside, cfg) {
     for (let i = -20; i <= 20; i += 4)
       for (let x of [-1.9, 1.9]) box(x, 0.002, i, 0.09, 0.004, 2, yellow)
   }
+  // Small wind drifts collect at the foot of obstacles, with eroded edges.
+  const frost = { value: 0 }
+  const bank = surface('snow_02', 0xb9c9dd)
+  function drift(x, z, rx, rz, h) {
+    const shape = new T.SphereGeometry(1, 13, 7, 0, Math.PI * 2, 0, 1.7)
+    const p = shape.attributes.position
+    for (let i = 0; i < p.count; i++) {
+      const a = p.getX(i),
+        b = p.getZ(i),
+        k = p.getY(i)
+      const wave =
+        Math.sin(x + a * 4.3 + b * 7) * 0.09 +
+        Math.cos(b * 4.1 - z + a * 2) * 0.13
+      p.setXYZ(
+        i,
+        a * rx * (1 + wave),
+        h * k * (0.87 + wave),
+        b * rz * (1 + wave),
+      )
+    }
+    shape.computeVertexNormals()
+    bake(shape, bank, x, -0.021, z, 2.17)
+  }
+  for (const b of bounds) {
+    const h = b.max.y,
+      w = b.max.x - b.min.x,
+      d = b.max.z - b.min.z
+    if (h < 0.2 || w > 19 || d > 23) continue
+    const x = (b.min.x + b.max.x) / 2,
+      z = (b.min.z + b.max.z) / 2
+    if (inside && Math.abs(x) > 14) continue
+    if (inside && rand() > 0.24) continue
+    const depth = inside ? 0.088 : 0.13 + rand() * 0.21
+    drift(
+      x,
+      z,
+      w * 0.51 + 0.22 + rand() * 0.37,
+      d * 0.51 + 0.23 + rand() * 0.34,
+      depth,
+    )
+    if (!inside && w > 1.3) drift(b.min.x, z + 0.21, 0.82, 0.62, depth * 0.84)
+  }
   for (let [m, b] of batches) {
     let g = new T.BufferGeometry()
     for (let [attr, a, n] of [
@@ -488,6 +587,43 @@ export function makeYard(scene, mirror, inside, cfg) {
       m.name === 'scrap'
     )
       mesh.userData.surface = 'metal'
+    if (m === brick || m === concrete || [red, blue, iron, steel].includes(m)) {
+      const steelwork = [red, blue, iron, steel].includes(m)
+      m.customProgramCacheKey = () => 'winter-coat-' + steelwork
+      m.onBeforeCompile = (shader) => {
+        shader.uniforms.frostMap = { value: bank.map }
+        shader.uniforms.pitting = { value: rust.map }
+        shader.uniforms.coverage = frost
+        shader.vertexShader =
+          'varying vec3 surfacePos,surfaceNormal;\n' +
+          shader.vertexShader.replace(
+            '#include <begin_vertex>',
+            `
+        #include <begin_vertex>
+        surfacePos=position;surfaceNormal=normal;`,
+          )
+        shader.fragmentShader =
+          'varying vec3 surfacePos,surfaceNormal; uniform sampler2D frostMap,pitting;uniform float coverage;\n' +
+          shader.fragmentShader.replace(
+            '#include <map_fragment>',
+            `
+        #include <map_fragment>
+        vec2 faceUV=vec2(surfacePos.x+surfacePos.z,surfacePos.y);
+        float oxide=texture2D(pitting,faceUV*vec2(.57,.118)).r;
+        vec3 chips=texture2D(pitting,faceUV*.63).rgb;
+        float ageMask=smoothstep(.22,.51,oxide+.39*chips.r);
+        diffuseColor.rgb=mix(diffuseColor.rgb, chips*vec3(.68,.56,.4),ageMask*${steelwork ? '.68' : '.29'});
+        vec3 iceCap=texture2D(frostMap,surfacePos.xz*.54).rgb;
+        float deposit=smoothstep(.37,.84,surfaceNormal.y+chips.g*.4);
+        diffuseColor.rgb=mix(diffuseColor.rgb,iceCap*vec3(.68,.77,.94),deposit*coverage);
+        `,
+          )
+      }
+    }
+    if (m === bank) {
+      mesh.userData.drift = true
+      mesh.userData.decor = true
+    }
     if (m.name === 'wood') mesh.userData.surface = 'wood'
     mesh.castShadow = mesh.receiveShadow = true
     scene.add(mesh)
@@ -521,6 +657,6 @@ export function makeYard(scene, mirror, inside, cfg) {
     bounds,
     ground,
     reflection,
-    ...winter({ scene, road, tex, inside, forest, rand, glow, cfg }),
+    ...winter({ scene, road, tex, inside, forest, rand, glow, cfg, frost }),
   }
 }

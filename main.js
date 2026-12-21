@@ -138,7 +138,7 @@ $('start').onclick = async () => {
       renderer ??= new T.WebGLRenderer({ powerPreference: 'high-performance' })
       document.body.prepend(renderer.domElement)
       capture()
-      ready ??= loadModels(renderer)
+      ready ??= loadModels(renderer, cfg.woods)
       await ready
       $('start').disabled = false
       $('forest').disabled = $('yard').disabled = $('level').disabled = false
@@ -215,3 +215,67 @@ window.onmousedown = (e) => {
 }
 window.onmouseup = (e) => sim?.button(e.button, false)
 window.oncontextmenu = (e) => e.preventDefault()
+
+// Lightweight weather over a frame from the game, paused during a round.
+const flurry = $('flurry'),
+  ctx = flurry.getContext('2d')
+const motes = Array.from({ length: 390 }, () => [
+  Math.random(),
+  Math.random(),
+  Math.random(),
+])
+let prev = 0
+function animateMenu(time) {
+  if ($('menu').hidden) return
+  requestAnimationFrame(animateMenu)
+  if (time - prev < 32) return
+  const dt = Math.min(0.05, (time - prev) / 1000)
+  prev = time
+  if (flurry.width !== innerWidth || flurry.height !== innerHeight) {
+    flurry.width = innerWidth
+    flurry.height = innerHeight
+  }
+  const w = flurry.width,
+    h = flurry.height
+  ctx.clearRect(0, 0, w, h)
+  if (!cfg.snow || matchMedia('(prefers-reduced-motion: reduce)').matches)
+    return
+  const t = time * 0.001
+  ctx.globalAlpha = cfg.snow / 100
+  for (let i = 0; i < 9; i++) {
+    const x = ((t * 0.042 + i * 0.28) % 1.6) - 0.3
+    ctx.setTransform(
+      w * 0.29,
+      0,
+      0,
+      h * 0.066,
+      x * w,
+      h * (0.78 + 0.094 * Math.sin(i * 4.76 + t * 0.27)),
+    )
+    const fog = ctx.createRadialGradient(0, 0, 0, 0, 0, 1)
+    fog.addColorStop(0, '#cfdeeb19')
+    fog.addColorStop(1, '#cfdeeb00')
+    ctx.fillStyle = fog
+    ctx.fillRect(-1, -1, 2, 2)
+  }
+  ctx.resetTransform()
+  for (const p of motes) {
+    const d = 0.16 + p[2] ** 3
+    p[0] = (p[0] + dt * d * (0.083 + 0.045 * Math.sin(p[1] * 9 + t)) + 1) % 1
+    p[1] = (p[1] + dt * (0.036 + 0.119 * d)) % 1
+    ctx.globalAlpha = ((0.23 + 0.46 * d) * cfg.snow) / 100
+    ctx.fillStyle = '#e3eef6'
+    ctx.beginPath()
+    ctx.ellipse(w * p[0], h * p[1], d * 1.35, d * 2.35, -0.52, 0, Math.PI * 2)
+    ctx.fill()
+  }
+}
+new MutationObserver((records) => {
+  if (!$('menu').hidden && records.some((r) => r.oldValue !== null))
+    requestAnimationFrame(animateMenu)
+}).observe($('menu'), {
+  attributes: true,
+  attributeFilter: ['hidden'],
+  attributeOldValue: true,
+})
+requestAnimationFrame(animateMenu)
