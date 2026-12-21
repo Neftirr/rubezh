@@ -174,7 +174,21 @@ export function game(cfg, end, renderer) {
     keys.clear()
     trigger = focus = lockedShot = false
   }
+  const fallDuration = 2.28
+  let fallSide = 1
+  function loseSignal() {
+    if (ending) return
+    ending = fallDuration
+    fallSide = random() < 0 ? -1 : 1
+    clear()
+    velocity.setScalar(0)
+    noise(104, 0.9, 0.72)
+    noise(240, 0.46, 1.05, 0.68)
+    noise(1840, 0.15, 0.46, 0.7)
+    noise(3600, 0.16, 0.28, 1.79)
+  }
   function reset() {
+    weapon.visible = true
     clear()
     player.set(0, 0, 19)
     velocity.setScalar(0)
@@ -260,7 +274,8 @@ export function game(cfg, end, renderer) {
       b.body.rotation.set(0, Math.PI, 0, 'YXZ')
       b.reset()
       Object.assign(b, {
-        life: zombie ? 80 + wave * 22 : 145,
+        life: zombie ? 155 + wave * 35 + (i === 4 ? 65 : 0) : 145,
+        heavy: zombie && i === 4,
         rush: i % 2 === 1,
         wind: 0,
         dodge: 0,
@@ -287,7 +302,7 @@ export function game(cfg, end, renderer) {
       keys.delete(code)
       return
     }
-    if (keys.has(code)) return
+    if (ending || keys.has(code)) return
     keys.add(code)
     if (
       (code === 'Digit1' || code === 'Digit2') &&
@@ -317,6 +332,7 @@ export function game(cfg, end, renderer) {
     }
   }
   function look(dx, dy) {
+    if (ending) return
     let s = cfg.sens * 0.000022 * (1 - aim * 0.46)
     yaw -= dx * s
     pitch = clamp(pitch - dy * s, -1.34, 1.34)
@@ -399,12 +415,12 @@ export function game(cfg, end, renderer) {
     if (victim) {
       victim.life -= damageValue
       victim.hit()
-      victim.stagger = 0.3
+      victim.stagger = victim.heavy ? 0.125 : 0.3
       victim.alert = 8
       victim.dodge = 1.35
       victim.side *= -1
       victim.wind = 0
-      victim.wait += 0.21
+      victim.wait = Math.max(0.21, victim.wait + 0.21)
       noise(380, 0.14, 0.8, 0.046)
       if (victim.life <= 0) {
         victim.collapse = victim.falling(yard.bounds, dir, victim.velocity)
@@ -467,7 +483,8 @@ export function game(cfg, end, renderer) {
       if (!intermission) {
         wave++
         hp = Math.min(100, hp + 28)
-        reserve += pistol ? 15 : 30
+        reserve += pistol ? 15 : 45
+        stock[+!pistol][1] += pistol ? 45 : 15
         deploy()
         noise(113, 0.79, 0.51)
       }
@@ -542,11 +559,11 @@ export function game(cfg, end, renderer) {
           if (b.wind > 0) {
             b.wind = Math.max(0, b.wind - dt)
             if (!b.wind && dist < 1.96 && !ending) {
-              hp -= 16 + wave * 2
+              hp -= (b.heavy ? 25 : 16) + wave * 2
               damage = 1
               drift += random() * 0.13
               noise(200, 0.32, 0.94)
-              if (hp <= 0) ending = 0.68
+              if (hp <= 0) loseSignal()
             }
           } else if (
             dist < 1.76 &&
@@ -616,7 +633,7 @@ export function game(cfg, end, renderer) {
             damage = 1
             noise(260, 0.31, 1)
             drift += random() * 0.065
-            if (hp <= 0) ending = 0.68
+            if (hp <= 0) loseSignal()
           } else {
             const miss = dir
               .clone()
@@ -636,7 +653,13 @@ export function game(cfg, end, renderer) {
       const pace = b.stagger
         ? 0.09
         : zombie
-          ? 1.42 + wave * 0.43 + (b.rush ? 0.58 : 0)
+          ? 1.42 +
+            wave * 0.43 +
+            (b.heavy
+              ? -0.32
+              : b.rush
+                ? 0.54 + 0.47 * Math.max(0, Math.sin(time * 3.2 + b.side))
+                : 0)
           : b.rearm || b.dodge > 0
             ? 1.68
             : seen
@@ -844,7 +867,7 @@ export function game(cfg, end, renderer) {
     const breathe =
       motion * (0.0028 * Math.sin(time * 2.1) + 0.00085 * Math.sin(time * 3.1))
     weapon.position.set(
-      rest * (pistol ? 0.033 : 0.086) -
+      rest * (pistol ? 0.053 : 0.102) -
         sx +
         bob * 0.026 * Math.sin(stride - 0.47) +
         cycle * (pistol ? 0.073 : 0.011) -
@@ -852,11 +875,11 @@ export function game(cfg, end, renderer) {
         dip * 0.013 -
         pull * 0.012,
       -0.003 -
-        rest * (pistol ? 0.044 : 0.091) -
+        rest * (pistol ? 0.061 : 0.089) -
         sy +
         bob * 0.017 * Math.cos(stride * 2 - 0.65) -
         low * 0.14 -
-        (-cycle * (pistol ? 0.124 : 0.102) - seat * 0.014) +
+        (-cycle * (pistol ? 0.139 : 0.139) - seat * 0.014) +
         breathe -
         dip * 0.018 +
         pull * 0.009,
@@ -878,12 +901,12 @@ export function game(cfg, end, renderer) {
       (pistol ? 0.032 : 0.081) * rest -
         lagX * 0.265 +
         low * 0.56 +
-        tilt * (pistol ? 0.72 : 0.455) +
+        tilt * (pistol ? 0.82 : 0.52) +
         0.076 * dip,
       -0.138 * rest -
         0.26 * lean -
         lagX * 0.52 +
-        -cycle * (pistol ? 0.76 : 0.52) -
+        -cycle * (pistol ? 0.47 : 0.48) -
         dip * 0.092 +
         twist +
         low * 0.43 +
@@ -930,13 +953,14 @@ export function game(cfg, end, renderer) {
     enemies(dt)
     damage = Math.max(0, damage - dt * 1.45)
     $('damage').style.opacity =
-      hp <= 0 ? 1 : Math.min(1, damage + (100 - hp) * 0.003)
+      hp <= 0 ? 0.19 : Math.min(1, damage + (100 - hp) * 0.003)
     $('hud').classList.toggle(
       'status',
       keys.has('Tab') || (zombie && (time < 3 || intermission > 0)),
     )
     $('time').textContent = pad(time / 60) + ':' + pad(time % 60)
     $('ammo').textContent = pad(ammo) + ' / ' + reserve
+    $('health').textContent = Math.max(0, hp) + ' HP'
     $('count').textContent = zombie
       ? 'ВОЛНА ' + wave + '/3  ·  ' + points + '/15'
       : 'ЦЕЛИ  ' + points + ' / 5'
@@ -955,11 +979,30 @@ export function game(cfg, end, renderer) {
               ? '[R] ПЕРЕЗАРЯДКА'
               : 'НЕТ ПАТРОНОВ'
             : ''
+    const lost = hp <= 0 ? fallDuration - ending : 0
     if (hp <= 0) {
-      camera.rotation.z += 0.68 - ending
-      camera.position.y *= ending / 0.68
+      const fall = S(lost, 0.14, 0.72),
+        bounce = Math.max(0, lost - 0.69)
+      const impact = Math.exp(-bounce * 9) * Math.sin(24 * bounce)
+      camera.position.y = Math.max(
+        0.195,
+        camera.position.y * (1 - fall) + 0.21 * fall + 0.13 * impact,
+      )
+      camera.rotation.z +=
+        fallSide *
+        (1.38 * fall - 0.16 * impact + 0.09 * S(lost, 0.72, 1.38)) *
+        (0.36 + 0.64 * Math.min(1, motion))
+      camera.rotation.x =
+        T.MathUtils.lerp(camera.rotation.x, -0.075, fall) -
+        Math.sin(fall * Math.PI) * 0.38 +
+        0.12 * impact
+      weapon.position.y -= 0.91 * S(lost, 0.01, 0.58)
+      weapon.rotation.z -= fallSide * fall
+      weapon.visible = lost < 0.59
+      lamp.intensity *= 1 - S(lost, 0.38, 0.76)
+      camera.updateMatrixWorld()
     }
-    render(time, aim, reticle, lagX * motion, (lagY + bump) * motion)
+    render(time, aim, reticle, lagX * motion, (lagY + bump) * motion, lost)
     if (!ammo && !reserve && !ending) {
       if (stock[+!pistol].some(Boolean)) equip(+!pistol)
       else ending = 1
@@ -976,6 +1019,7 @@ export function game(cfg, end, renderer) {
     size,
     clear,
     button: (n, on) => {
+      if (ending) return
       if (n === 0) {
         if (on && !reload && !draw) queued = 0.147
         trigger = on

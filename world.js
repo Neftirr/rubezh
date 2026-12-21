@@ -76,7 +76,7 @@ export function makeYard(scene, mirror, inside, cfg) {
     seed = (seed * 16807) % 2147483647
     return seed / 2147483647
   }
-  scene.fog = new T.FogExp2(0x94a4b3, 0.026)
+  scene.fog = new T.FogExp2(0xb0b6bf, 0.019)
   const sky = tex('sky')
   sky.mapping = T.EquirectangularReflectionMapping
   scene.background = sky
@@ -84,10 +84,10 @@ export function makeYard(scene, mirror, inside, cfg) {
   scene.environment = sky
   scene.environmentIntensity = 0.38
   scene.add(new T.HemisphereLight(0xcde3ff, 0x89796d, 1.22))
-  let sun = new T.DirectionalLight(0xffebd1, 2.1)
+  let sun = new T.DirectionalLight(0xffdeba, 4.65)
   sun.position.set(-23, 32, -21)
   sun.castShadow = true
-  const fill = new T.DirectionalLight(0xb8d6ff, 1.05)
+  const fill = new T.DirectionalLight(0xb8d6ff, 0.43)
   fill.position.set(1, 2, 4)
   scene.add(fill)
   Object.assign(sun.shadow.camera, {
@@ -125,7 +125,7 @@ export function makeYard(scene, mirror, inside, cfg) {
   const light = new T.MeshBasicMaterial({ color: 0xffe6af }),
     litWindow = new T.MeshBasicMaterial({ color: 0xc38c57 })
   const road = forest
-    ? surface('forest_ground_05', 0x85807a)
+    ? surface('forest_ground_05', 0xb9a892)
     : inside
       ? surface('concrete_debris', 0xc6c5c6, 0.96)
       : surface('worn_asphalt', 0x65696b, 0.54)
@@ -491,6 +491,33 @@ export function makeYard(scene, mirror, inside, cfg) {
         ),
       )
     }
+    for (const [x, z] of [
+      [-3.85, 16],
+      [0.73, -7],
+      [9.69, 6],
+    ]) {
+      prop(scene, 'old_military_compressor', x, 0, z, 0.82, 1.58, 2.26, 1.73)
+      bounds.push(
+        new T.Box3(
+          new V(x - 1.11, 0, z - 0.53),
+          new V(x + 1.11, 1.56, z + 0.53),
+        ),
+      )
+    }
+    prop(scene, 'portable_generator', 2.24, 0, 13.04, 1.22, 0.85, 0.82, -0.33)
+    bounds.push(new T.Box3(new V(1.59, 0, 12.58), new V(2.86, 0.85, 13.56)))
+    prop(
+      scene,
+      'industrial_storage_cart',
+      4.24,
+      0,
+      16.3,
+      1.87,
+      1.59,
+      1.29,
+      -0.65,
+    )
+    bounds.push(new T.Box3(new V(3.37, 0, 15.44), new V(5.14, 1.59, 17.13)))
     barrier(1, 12, 4)
     barrier(-11, 16, 4)
     barrier(-4, 3, 4)
@@ -501,11 +528,9 @@ export function makeYard(scene, mirror, inside, cfg) {
     barrier(9, -16, 3)
     for (let [x, z] of [
       [-13, 6],
-      [9, 6],
-      [0, -7],
+
       [-8, -5],
       [6, -13],
-      [-5, 16],
     ]) {
       for (let j = 0; j < 3; j++) {
         let X = x + j * 0.69

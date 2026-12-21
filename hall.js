@@ -257,8 +257,32 @@ export function hall({
       )
     block(x, z, 1.32, count * 0.46, 0.7)
   }
-  stacked(-2.28, 15.2, 3, 0.075)
-  stacked(-3.76, 15.1, 2, -0.12)
+  prop(scene, 'old_military_compressor', -2.67, 0, 15.2, 0.81, 1.53, 2.18, 1.38)
+  block(-2.67, 15.2, 2.16, 1.53, 1.09)
+  prop(scene, 'barrel_stove', -4.39, 0, 15.62, 0.76, 1.12, 0.76, 0.44)
+  block(-4.39, 15.62, 0.7, 1.1, 0.7)
+  for (const z of [14.37, 6.32, -5.61])
+    prop(scene, 'industrial_caged_sconce', 1.62, 2.18, z, 0.28, 0.52, 0.28, 0)
+  for (const [x, z] of [
+    [3, 15.4],
+    [-3.4, 6],
+    [0, -9],
+  ]) {
+    prop(scene, 'industrial_storage_cart', x, 0, z, 1.72, 1.48, 1.18, 0.21)
+    block(x, z, 1.79, 1.46, 1.19)
+    prop(
+      scene,
+      'portable_generator',
+      x - 0.49,
+      0,
+      z + 1.06,
+      1.04,
+      0.74,
+      0.72,
+      -0.3,
+    )
+    block(x - 0.49, z + 1.06, 1.06, 0.74, 0.74)
+  }
   stacked(2.6, 6, 2, -0.22)
   stacked(-7, -5, 3, 0.1)
   stacked(8, -11, 2, 0.14)
@@ -271,11 +295,9 @@ export function hall({
     block(x, z, 2.02, 1.47, 4.4)
   }
   for (let [x, z] of [
-    [3, 15.4],
-    [-3.4, 6],
     [-10, -11],
     [13, 10],
-    [0, -9],
+
     [11, -17],
   ]) {
     for (let i = 0; i < 2; i++)
@@ -293,7 +315,7 @@ export function hall({
     block(x + 0.36, z + 0.12, 1.4, 0.97, 0.92)
   }
   for (let [x, z] of [
-    [-2.8, 14.8],
+    [-4.7, 16.3],
     [5.3, 17],
     [-5, 7],
     [7, 6],

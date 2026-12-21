@@ -3,7 +3,7 @@ import { optic, flame, fittings, weathering } from './gear.js'
 import * as T from './assets/three.module.min.js'
 import { clone } from './assets/SkeletonUtils.js'
 import { library, infected } from './models.js'
-import { halo, tex } from './world.js'
+import { halo, tex, paint } from './world.js'
 const V = T.Vector3,
   Q = T.Quaternion
 const textile = tex('denim_fabric_04'),
@@ -26,211 +26,197 @@ const hide = cloth(0x242422, 0.56),
   stitch = cloth(0x464441)
 coat.map = textile
 coat.normalMap = weave
-coat.color.set(0x6a624d)
+coat.color.set(0x8b7a56)
 coat.normalScale.set(1.45, 1.45)
-hide.color.set(0x444440)
-panel.color.set(0x373636)
+hide.color.set(0x716e61)
+panel.color.set(0x484742)
 stitch.color.set(0xa19785)
-function seam(parent, path, r, m = stitch) {
-  let curve = new T.CatmullRomCurve3(path.map((v) => new V(...v)))
-  parent.add(new T.Mesh(new T.TubeGeometry(curve, 22, r, 10), m))
-  if (r > 0.005) {
-    const cap = new T.SphereGeometry(r, 14, 9)
-    for (const v of [path[0], path[path.length - 1]]) {
-      const o = new T.Mesh(cap, m)
-      o.position.set(...v)
-      parent.add(o)
+// A shared woven shell cover with faded dye, stitching and a worn lower hem.
+const helmetCloth = paint(
+  (ctx, w, h) => {
+    ctx.fillStyle = '#867e67'
+    ctx.fillRect(0, 0, w, h)
+    let seed = 592
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+    const tones = ['#494b40', '#636653', '#353731', '#978f78', '#716554']
+    for (let i = 0; i < 660; i++) {
+      const x = rnd() * w,
+        y = rnd() * h,
+        r = 4 + 24 * rnd()
+      ctx.fillStyle = tones[i % 5]
+      for (let n = 0; n < 11; n++) {
+        ctx.beginPath()
+        ctx.ellipse(
+          x + r * rnd(),
+          y + r * rnd(),
+          r * (0.36 + rnd()),
+          r * (0.12 + 0.46 * rnd()),
+          rnd() - 0.5,
+          0,
+          Math.PI * 2,
+        )
+        ctx.fill()
+      }
     }
-  }
-}
-// A shaped, tapered cuff and palm with stitch paths sewn to its surface.
+    for (let i = 0; i < 36000; i++) {
+      ctx.fillStyle = rnd() > 0.5 ? '#16171640' : '#fff9de44'
+      ctx.fillRect(rnd() * w, rnd() * h, 2.1, 1.3)
+    }
+    for (let x = 0; x < w; x += w / 6) {
+      ctx.fillStyle = '#121311a0'
+      ctx.fillRect(x, 0, 6, h)
+      ctx.fillStyle = '#dad1b6ab'
+      for (let y = 0; y < h; y += 10) ctx.fillRect(x + 1, y, 2, 6)
+    }
+  },
+  768,
+  384,
+)
+// WebXR hands use independent joints in armature space. Propagate each
+// segment's rest vector through its parent's curl without scaling the fingers.
 function glove(parent, side, at, elbow) {
-  const g = new T.Group()
+  const g = new T.Group(),
+    hand = clone(library[side === 1 ? 'right' : 'left'].scene)
   parent.add(g)
   g.position.copy(at)
-  const wrist = new V(side * 0.008, -0.024, 0.08)
-  const guide = new T.CatmullRomCurve3([
-    new V(0, 0.01, -0.028),
-    new V(0, 0, 0.012),
-    wrist,
-    elbow.clone().multiplyScalar(0.52),
-    elbow,
-  ])
-  function point(t, a, raise = 0) {
-    const center = guide.getPoint(t),
-      axis = guide.getTangent(t)
-    const right = new V().crossVectors(new V(0, 1, 0), axis).normalize(),
-      up = new V().crossVectors(axis, right)
-    const fold =
-      t > 0.55
-        ? Math.sin(77 * t + 2 * Math.sin(a)) * 0.0048 +
-          Math.cos(129 * t + 3 * a) * 0.0028
-        : Math.cos(a * 4 + t * 60) * 0.00065
-    const w =
-      t < 0.5
-        ? 0.026 + 0.008 * Math.sin(6.28 * t)
-        : 0.0335 + 0.031 * (t - 0.5) * 2
-    const cuff = t > 0.55 && t < 0.62 ? 0.006 : t >= 0.62 ? 0.002 : 0
-    const radius = (w + fold + cuff + raise) * Math.min(1, 0.1 + t * 10)
-    return center
-      .addScaledVector(right, Math.cos(a) * radius * 0.91)
-      .addScaledVector(up, Math.sin(a) * radius * (t < 0.42 ? 1.18 : 1))
-  }
-  function strip(t0, t1, a0, a1, raise, m) {
-    const geom = new T.BufferGeometry(),
-      pts = [],
-      uv = [],
-      idx = []
-    let rows = Math.ceil((t1 - t0) * 100),
-      cols = 28
-    for (let i = 0; i <= rows; i++)
-      for (let j = 0; j <= cols; j++) {
-        let t = T.MathUtils.lerp(t0, t1, i / rows),
-          a = T.MathUtils.lerp(a0, a1, j / cols)
-        pts.push(...point(t, a, raise).toArray())
-        uv.push(a / 6.283, t)
-        let k = i * (cols + 1) + j
-        if (i * j)
-          idx.push(k - cols - 2, k - cols - 1, k, k - cols - 2, k, k - 1)
-      }
-    geom.setIndex(idx)
-    geom.setAttribute('position', new T.Float32BufferAttribute(pts, 3))
-    geom.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
-    geom.computeVertexNormals()
-    g.add(new T.Mesh(geom, m))
-  }
-  strip(0, 0.58, 0, Math.PI * 2, 0, hide)
-  strip(0.58, 1, 0, Math.PI * 2, 0, coat)
-  strip(0.56, 0.625, 0, Math.PI * 2, 0.002, panel)
-  strip(0.25, 0.5, 0.5, 2.64, 0.001, panel)
-  for (let i = 0; i < 7; i++) {
-    const t = 0.326 + i * 0.021
-    strip(t, t + 0.013, 0.8 + i * 0.036, 2.34 - i * 0.034, 0.0016, hide)
-  }
-  for (let t of [0.248, 0.505, 0.552, 0.624]) {
-    seam(
-      g,
-      Array.from({ length: 20 }, (_, i) =>
-        point(t, (i * Math.PI * 2) / 19, 0.0018).toArray(),
-      ),
-      0.00044,
-      t > 0.53 ? panel : stitch,
-    )
-  }
-  for (let a of [0.5, 2.64])
-    seam(
-      g,
-      Array.from({ length: 12 }, (_, i) =>
-        point(0.25 + (0.25 * i) / 11, a, 0.0016).toArray(),
-      ),
-      0.00049,
-    )
-  // The supporting hand uncurls while travelling between the grip and magazine.
-  const digits = []
-  for (let i = 0; i < 4; i++) {
-    const digit = new T.Group()
-    digit.position.set(0, 0.023 - 0.0182 * i, 0.005 + i * 0.002)
-    g.add(digit)
-    const length = [0.96, 1, 0.95, 0.8][i],
-      r = [0.0091, 0.0096, 0.0092, 0.0081][i]
-    const path = [
-      [0, 0, 0],
-      [-side * 0.009, 0, -0.024],
-      [-side * 0.032, 0, -0.046 * length],
-      [-side * 0.055 * length, 0.001, -0.034],
-      [-side * 0.057 * length, 0.003, -0.012],
-    ]
-    seam(digit, path, r, hide)
-    // Rubber ribs stop short of each flex crease.
-    for (let j = 0; j < 3; j++) {
-      const pad = new T.Mesh(new T.SphereGeometry(1, 12, 8), panel)
-      pad.position.set(...path[j + 1])
-      pad.position.z -= 0.003
-      pad.scale.set(0.011 * length, r * 0.95, r * 0.81)
-      pad.rotation.y = (j - 1) * side * 0.85
-      digit.add(pad)
+  g.add(hand)
+  hand.rotation.x = Math.PI / 2
+  hand.position.set(-side * 0.03, 0.011, 0.016)
+  hand.scale.set(1.04, 1, 1.01)
+  let mesh
+  hand.traverse((o) => {
+    if (o.isSkinnedMesh) {
+      mesh = o
+      o.material = hide
+      o.frustumCulled = false
     }
-    digits.push(digit)
-  }
-  const thumb = new T.Group()
-  g.add(thumb)
-  thumb.position.set(side * 0.003, 0.006, 0.034)
-  seam(
-    thumb,
-    [
-      [0, 0, 0],
-      [-side * 0.003, 0.023, -0.017],
-      [-side * 0.012, 0.029, -0.046],
-      [-side * 0.018, 0.028, -0.076],
-    ],
-    0.0112,
-    hide,
+  })
+  const joint = (name) => mesh.skeleton.bones.find((b) => b.name === name)
+  const fingers = ['index', 'middle', 'ring', 'pinky'].map((name) =>
+    ['phalanx-proximal', 'phalanx-intermediate', 'phalanx-distal', 'tip'].map(
+      (key) => joint(name + '-finger-' + key),
+    ),
   )
-  g.userData.curl = (open, press) => {
-    digits.forEach((finger, i) => {
-      finger.rotation.y =
-        side * (-open * (0.71 + 0.075 * i) + (i === 0 ? press * 0.17 : 0))
-      finger.rotation.x = open * (0.11 - 0.08 * i)
-    })
-    thumb.rotation.z = side * open * 0.42
-    thumb.rotation.x = open * 0.27
-  }
-  // Back-of-hand reinforcement with a bound edge and twin sleeve seams.
-  for (let a of [1.32, 1.41, 2.21]) {
-    seam(
-      g,
-      Array.from({ length: 18 }, (_, j) =>
-        point(0.624 + (0.36 * j) / 17, a, 0.0009).toArray(),
-      ),
-      0.00063,
-      stitch,
-    )
-  }
-  strip(0.515, 0.561, 0, Math.PI * 2, 0.0023, panel)
-  for (let i = 0; i < 4; i++) {
-    const pad = new T.Mesh(new T.SphereGeometry(1, 16, 10), panel)
-    g.add(pad)
-    pad.scale.set(0.008, 0.01, 0.015)
-    pad.position.set(
-      side * (0.026 + 0.003 * Math.sin(i)),
-      0.023 - i * 0.016,
-      -0.001 + i * 0.002,
-    )
-    pad.rotation.y = side * 0.39
-  }
-  // Bend the sleeve from the wrist to a camera-space elbow. The grip stays rigid.
-  const attrs = g.children
-    .filter((o) => o.isMesh)
-    .map((o) => {
-      const p = o.geometry.attributes.position
-      const base = p.array.slice()
-      const weights = new Float32Array(p.count)
-      for (let i = 0; i < p.count; i++) {
-        const local = new V().fromBufferAttribute(p, i).applyMatrix4(o.matrix)
-        const w = T.MathUtils.smoothstep(local.z, 0.062, elbow.z)
-        weights[i] = w
-      }
-      return { p, base, weights, geometry: o.geometry }
-    })
-  g.userData.bend = (strength) => {
-    const goal = g
-      .worldToLocal(new V(side * 0.27, -0.32, 0.035))
-      .sub(elbow)
-      .multiplyScalar(strength)
-    for (const { p, base, weights, geometry } of attrs) {
-      for (let i = 0; i < p.count; i++) {
-        const w = weights[i]
-        if (w)
-          p.setXYZ(
-            i,
-            base[3 * i] + w * goal.x,
-            base[3 * i + 1] + w * goal.y,
-            base[3 * i + 2] + w * goal.z,
-          )
-      }
-      p.needsUpdate = true
-      if (p.count > 360) geometry.computeVertexNormals()
+  const thumb = ['metacarpal', 'phalanx-proximal', 'phalanx-distal', 'tip'].map(
+    (key) => joint('thumb-' + key),
+  )
+  const originals = new Map(
+    mesh.skeleton.bones.map((b) => [
+      b,
+      { p: b.position.clone(), q: b.quaternion.clone() },
+    ]),
+  )
+  const rot = new Q(),
+    axis = new V(0, 0, 1)
+  function curl(chain, angles) {
+    for (let i = 0; i < chain.length; i++) {
+      const bone = chain[i],
+        orig = originals.get(bone)
+      if (i)
+        bone.position
+          .copy(orig.p)
+          .sub(originals.get(chain[i - 1]).p)
+          .applyQuaternion(rot)
+          .add(chain[i - 1].position)
+      rot.setFromAxisAngle(axis, side * angles[i])
+      bone.quaternion.copy(rot).multiply(orig.q)
     }
+  }
+  let last = -1,
+    trigger = -1
+  g.userData.curl = (open, press) => {
+    if (open === last && press === trigger) return
+    last = open
+    trigger = press
+    fingers.forEach((f, i) => {
+      const k = 1 - T.MathUtils.smoothstep(open, 0.025 * i, 1) * 0.84
+      const index = side === 1 && i === 0
+      const a = index ? 0.29 + 0.16 * press : 0.74 + i * 0.052
+      curl(f, [
+        -a * k,
+        -(index ? 1.54 + press * 0.2 : 1.98 + 0.078 * i) * k,
+        -(index ? 2.16 : 2.86) * k,
+        -2.86 * k,
+      ])
+    })
+    curl(thumb, [
+      0.04,
+      0.22 - open * 0.3,
+      0.47 - open * 0.51,
+      0.47 - open * 0.51,
+    ])
+  }
+  // Independent sleeve rings span the moving wrist and the player's elbow.
+  const wrist = joint('wrist')
+  const seam = stitch.clone()
+  seam.color.set(0x8c8173)
+  const geom = new T.BufferGeometry(),
+    N = 30,
+    R = 62,
+    verts = new Float32Array((R + 1) * (N + 1) * 3),
+    uv = [],
+    idx = []
+  for (let i = 0; i <= R; i++)
+    for (let j = 0; j <= N; j++) {
+      uv.push((j / N) * 2, (i / R) * 2.7)
+      const k = i * (N + 1) + j
+      if (i * j) idx.push(k - N - 2, k - N - 1, k, k - N - 2, k, k - 1)
+    }
+  geom.setIndex(idx)
+  geom.setAttribute('position', new T.BufferAttribute(verts, 3))
+  geom.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+  for (const [a, b, m] of [
+    [0, 3, 0],
+    [3, 4, 3],
+    [4, 7, 1],
+    [7, 10, 0],
+    [10, 11, 1],
+    [11, R, 2],
+  ])
+    geom.addGroup(a * N * 6, (b - a) * N * 6, m)
+  const sleeve = new T.Mesh(geom, [panel, hide, coat, seam])
+  sleeve.frustumCulled = false
+  parent.add(sleeve)
+  const end = new V(),
+    start = new V(),
+    forward = new V(),
+    right = new V(),
+    up = new V(),
+    p = new V(),
+    pole = new V(0, 1, 0)
+  g.userData.bend = () => {
+    start.copy(parent.worldToLocal(wrist.getWorldPosition(p)))
+    end.set(elbow.x * 1.23, elbow.y - 0.139, 0.034)
+    parent.worldToLocal(end)
+    forward.subVectors(end, start).normalize()
+    right.crossVectors(pole, forward).normalize()
+    up.crossVectors(forward, right)
+    for (let i = 0; i <= R; i++) {
+      const t = i / R
+      for (let j = 0; j <= N; j++) {
+        const a = (j * 2 * Math.PI) / N
+        const fold =
+          0.0042 *
+            Math.cos(
+              82 * t + Math.sin(3 * a + 0.76) + 1.4 * Math.cos(a + t * 16),
+            ) +
+          0.0028 * Math.sin(141 * t - 3 * a)
+        const radius =
+          i < 11
+            ? 0.035 +
+              Math.min(i * 0.001, 0.004) +
+              (i === 5 || i === 10 ? 0.002 : 0)
+            : 0.042 + 0.028 * t + fold * 1.4
+        p.lerpVectors(start, end, t).addScaledVector(forward, -0.017 * (1 - t))
+        p.addScaledVector(up, radius * Math.sin(a)).addScaledVector(
+          right,
+          radius * Math.cos(a) * (i < 10 ? 0.88 : 1),
+        )
+        p.toArray(verts, (i * (N + 1) + j) * 3)
+      }
+    }
+    geom.attributes.position.needsUpdate = true
+    geom.computeVertexNormals()
   }
   return g
 }
@@ -286,13 +272,13 @@ export function equipment(root) {
       frame,
       1,
       new V(
-        pistol ? 0.022 : 0.033,
+        pistol ? 0.017 : 0.026,
         pistol ? -0.086 : -0.19,
-        pistol ? 0.038 : 0.029,
+        pistol ? 0.029 : 0.023,
       ),
       new V(0.261, -0.217, 0.39),
     )
-    if (!pistol) right.rotation.x = -0.26
+    right.rotation.x = pistol ? -0.14 : -0.21
     const rest = left.position.clone(),
       magRest = mag.position.clone(),
       boltRest = slide.position.clone()
@@ -319,8 +305,8 @@ export function equipment(root) {
         muzzle.intensity = firing ? 0.84 : 0
         flash.visible = star.visible = firing
         if (firing) star.userData.pulse()
-        const reach = smooth(t, 0.069, 0.218) - smooth(t, 0.79, 0.981)
-        const out = smooth(t, 0.205, 0.393) - smooth(t, 0.457, 0.714)
+        const reach = smooth(t, 0.05, 0.272) - smooth(t, 0.777, 0.977)
+        const out = smooth(t, 0.23, 0.389) - smooth(t, 0.426, 0.705)
         const release =
           Math.sin(Math.PI * smooth(t, 0.048, 0.208)) +
           0.75 * Math.sin(Math.PI * smooth(t, 0.723, 0.963))
@@ -341,12 +327,12 @@ export function equipment(root) {
           mag.position.z -= out * 0.033
         }
         mag.rotation.z = pistol ? -0.13 * away : 0.21 * away
-        mag.rotation.y = away * 0.26
+        mag.rotation.y = away * 0.14
         if (t === 0 || t < lastPhase) {
           flight = 0
           dropped.visible = false
         }
-        if (lastPhase < 0.242 && t >= 0.242) {
+        if (lastPhase < 0.234 && t >= 0.234) {
           mag.updateWorldMatrix(true, false)
           mag.matrixWorld.decompose(
             dropped.position,
@@ -356,7 +342,7 @@ export function equipment(root) {
           tumble.copy(dropped.position)
           dropped.visible = true
         }
-        flight = Math.max(0, (t - 0.242) * (pistol ? 1.83 : 2.26))
+        flight = Math.max(0, (t - 0.234) * (pistol ? 1.83 : 2.26))
         if (flight > 0.42) dropped.visible = false
         if (dropped.visible) {
           dropped.position.copy(tumble)
@@ -366,21 +352,26 @@ export function equipment(root) {
           dropped.rotation.x += (t - lastPhase) * 3.2
           dropped.rotation.z -= (t - lastPhase) * 6.7
         }
-        mag.visible = t < 0.242 || t >= 0.407
-        const bending = t || lastPhase
+        mag.visible = t < 0.234 || t >= 0.395
+
         lastPhase = t
         // Follow the moving magazine in the same coordinate system as the hand.
         mag.updateWorldMatrix(true, false)
         const contact = new V(
           pistol ? -0.007 : 0,
-          pistol ? -0.047 : -0.122,
-          pistol ? -0.033 : 0.033,
+          pistol ? -0.073 : -0.122,
+          pistol ? -0.042 : 0.033,
         )
         const newMag = frame.worldToLocal(mag.localToWorld(contact))
         newMag.x -= 0.004
         newMag.y -= 0.028 * Math.sin(Math.PI * smooth(t, 0.245, 0.49))
         left.position.copy(rest).lerp(newMag, reach)
-        left.position.x -= 0.046 * Math.sin(reach * Math.PI) + 0.038 * release
+        // The support hand leaves the empty magazine clear as it falls.
+        const fetch = smooth(t, 0.095, 0.275) - smooth(t, 0.275, 0.427)
+        left.position.x -= fetch * 0.106
+        left.position.y -= fetch * 0.157
+        left.position.z += fetch * 0.042
+        left.position.x -= 0.051 * Math.sin(reach * Math.PI) + 0.017 * release
         left.position.y -= 0.043 * Math.sin(reach * Math.PI) + 0.025 * release
         left.position.lerp(
           new V(-0.043, pistol ? -0.029 : -0.082, 0.022 + tap * 0.057),
@@ -391,11 +382,8 @@ export function equipment(root) {
           -0.32 * away,
           0.25 * reach - 0.27 * tap,
         )
-        if (bending) {
-          const strength = smooth(t, 0, 0.19) - smooth(t, 0.79, 1)
-          left.userData.bend(strength)
-          right.userData.bend(0.72 * strength)
-        }
+        left.userData.bend()
+        right.userData.bend()
         const back = Math.max(0, 1 - smooth(elapsed, 0.018, 0.097))
         const cycle = Math.max(
           empty && (!t || t < 0.83) ? 1 : 0,
@@ -437,18 +425,53 @@ export function soldier(scene, index, zombie) {
         o.castShadow = o.receiveShadow = true
         o.frustumCulled = false
         o.material.metalness = 0
-        o.material.color.set(0x958d83)
+        o.material.roughness = 0.91
+        o.material.roughnessMap = null
+        o.material.color.set(0xc0ad98)
         o.material.onBeforeCompile = (s) => {
-          s.fragmentShader = s.fragmentShader.replace(
+          s.uniforms.decay = { value: tex('concrete_debris') }
+          s.uniforms.blotch = { value: tex('rusty_painted_metal') }
+          s.uniforms.decayN = { value: tex('concrete_debris', true) }
+          s.fragmentShader =
+            'uniform sampler2D decay,decayN,blotch;\n' +
+            s.fragmentShader
+              .replace(
+                '#include <normal_fragment_maps>',
+                '#include <normal_fragment_maps>\nnormal=normalize(normal+.24*(texture2D(decayN,vMapUv*5.2).rgb-vec3(.5,.5,1.)));',
+              )
+              .replace(
+                '#include <map_fragment>',
+                `
+          #include <map_fragment>
+          float ash=dot(diffuseColor.rgb,vec3(.27,.57,.16));
+          vec3 stain=texture2D(decay,vMapUv*5.2).rgb;
+          vec3 blot=texture2D(blotch,vMapUv*3.1).rgb;
+          float scar=max(smoothstep(.058,.17,blot.r-blot.g),1.-smoothstep(.022,.14,stain.g));
+          float fissure=1.-smoothstep(.0,.012,abs(blot.g-.18));
+          vec3 cold=mix(diffuseColor.rgb,vec3(ash)*vec3(.83,.92,.78),.72);
+          diffuseColor.rgb=cold*mix(vec3(.72+stain.g*.88),vec3(.39,.21,.16),scar)*(1.-fissure*.6);
+          diffuseColor.rgb+=smoothstep(.31,.47,ash)*vec3(.044,.045,.033);
+          `,
+              )
+        }
+        return
+      }
+      o.material.roughness = 0.91
+      o.material.onBeforeCompile = (shader) => {
+        shader.uniforms.folds = { value: tex('rough_wood') }
+        shader.uniforms.canvasMap = { value: weave }
+        shader.fragmentShader =
+          'uniform sampler2D folds,canvasMap;\n' +
+          shader.fragmentShader.replace(
             '#include <map_fragment>',
             `
           #include <map_fragment>
-          float ash=dot(diffuseColor.rgb,vec3(.27,.57,.16));
-          diffuseColor.rgb=mix(diffuseColor.rgb,vec3(ash)*vec3(.85,.91,.86),.51);
-          `,
+          vec3 worn=texture2D(folds,vMapUv*5.7).rgb;
+          float d=texture2D(canvasMap,vMapUv*19.).g;
+          float wear=smoothstep(.04,.3,worn.r);
+          diffuseColor.rgb*=mix(vec3(.32,.39,.45),vec3(1.48,1.52,1.29),wear)*(.58+d);
+        `,
           )
-        }
-        return
       }
       o.material.color.multiply(
         new T.Color([0x605e58, 0x44484d, 0x626658, 0x514d43, 0x505150][index]),
@@ -465,9 +488,9 @@ export function soldier(scene, index, zombie) {
   const rifle = zombie ? new T.Group() : library['rifle-small'].scene.clone()
   if (zombie) {
     skin.rotation.y = Math.PI
-    bone('Head').scale.multiplyScalar(0.69)
+    bone('Head').scale.multiply(new V(0.605, 0.714, 0.66))
     for (const side of ['Left', 'Right']) {
-      bone(side + 'Hand').scale.multiplyScalar(0.72)
+      bone(side + 'Hand').scale.multiplyScalar(0.617)
       bone(side + 'Foot').scale.multiplyScalar(0.84)
     }
     const idle = action('Zombie Idle'),
@@ -476,11 +499,14 @@ export function soldier(scene, index, zombie) {
       attack = action('Zombie Attack')
     const hips = bone('Hips'),
       spine = bone('Spine2')
-    const pose = spine.quaternion.clone()
+    const pose = spine.quaternion.clone(),
+      neck = bone('Neck'),
+      restNeck = neck.quaternion.clone()
     let lastWind = 0,
       hit = 0
     function animate(dt, speed, duck, firing, strafe, rest, wind = 0) {
       spine.quaternion.copy(pose)
+      neck.quaternion.copy(restNeck)
       if (wind > 0 && !lastWind) attack.reset().setLoop(T.LoopOnce, 1).play()
       lastWind = wind
       attack.timeScale = 1.87
@@ -493,7 +519,14 @@ export function soldier(scene, index, zombie) {
       mixer.update(dt)
       hips.position.x = hips.position.z = 0
       pose.copy(spine.quaternion)
-      spine.rotation.x -= hit * 0.31
+      restNeck.copy(neck.quaternion)
+      const phase = mixer.time * (index % 2 ? 4.7 : 3.1) + index
+      const spasm =
+        Math.sin(phase * 5) * Math.max(0, Math.cos(phase * 0.72)) ** 8
+      neck.rotation.z += 0.14 * Math.sin(phase) + 0.24 * spasm
+      neck.rotation.y += 0.16 * Math.sin(0.6 * phase) + hit * 0.25
+      spine.rotation.x += 0.105 + attack.weight * 0.18 - hit * 0.31
+      spine.rotation.z += 0.069 * Math.sin(phase * 0.8) + spasm * 0.063
       spine.rotation.z += hit * 0.16
       hit *= Math.exp(-dt * 9)
     }
@@ -527,7 +560,7 @@ export function soldier(scene, index, zombie) {
   const head = bone('Head'),
     helmet = new T.Group()
   helmet.position.set(0, 17.4, 1)
-  helmet.scale.set(0.73, 0.76, 0.76)
+  helmet.scale.set(0.72, 0.74, 0.72)
   helmet.rotation.x = -0.19
   head.add(helmet)
   const shell = new T.MeshStandardMaterial({
@@ -551,23 +584,89 @@ export function soldier(scene, index, zombie) {
     helmet.add(o)
     return o
   }
-  shell.color.multiplyScalar(0.47)
-  cap(shell, 0, 0, 0, 15.7, 10.2, 17.4, 1.76)
+  shell.map = helmetCloth
+  shell.color.multiplyScalar(2.4)
+  shell.normalMap = weave
+  shell.normalScale.set(0.76, 0.76)
+  cap(shell, 0, 0, 0, 15.7, 11.6, 17.4, 1.76)
   const mount = new T.Mesh(new T.BoxGeometry(6.6, 5.1, 1.9), panel)
   mount.position.set(0, 2.1, 16.9)
   mount.rotation.x = 0.25
   helmet.add(mount)
   for (const x of [-1, 1]) {
     cap(hide, x * 2, 2, 18, 0.59, 0.63, 0.36)
-    cap(shell, x * 13, 1.4, 6.6, 3.8, 2.65, 7.83)
+    cap(shell, x * 14.2, 1.4, 3.6, 1.84, 1.64, 7.83)
   }
   cap(panel, 0, -1.2, 1.8, 15.8, 1.68, 18.3)
-  cap(hide, 0, -5, 13, 12.72, 4.6, 5.1)
+  const band = new T.Mesh(
+    new T.CylinderGeometry(15.6, 15.87, 2.56, 36, 1, true),
+    panel,
+  )
+  band.position.y = 0.69
+  band.scale.z = 1.117
+  helmet.add(band)
   for (const x of [-1, 1]) {
-    cap(visor, x * 5.45, -4.8, 16, 5.53, 2.89, 2.67).rotation.y = x * 0.29
-    cap(panel, x * 14, -5, 0, 2.62, 5.57, 4.93)
-    cap(shell, x * 15, -5, 0, 1.64, 4.67, 4.3)
+    for (let k = 0; k < 4; k++)
+      cap(panel, x * (13.9 - 0.83 * k), 4.3, -4 - 2 * k, 0.82, 0.62, 1.36)
+    cap(hide, x * 15, -4, 1.45, 0.84, 3.54, 2.63)
   }
+  cap(panel, 0, -5, 12.76, 11.86, 3.8, 3.97)
+  cap(visor, 0, -5, 14.4, 11.64, 2.95, 2.56)
+  for (const x of [-1, 1]) {
+    cap(panel, x * 13.4, -5, 0, 2.19, 4.15, 3.8)
+    cap(shell, x * 14.3, -5, 0, 1.62, 3.74, 3.48)
+    for (let i = 0; i < 5; i++)
+      cap(panel, x * 15.54, 1.25, 8 - i * 2.15, 0.42, 0.76, 0.56)
+    const line = new T.CatmullRomCurve3([
+      new V(x * 13, -5, 0),
+      new V(x * 10, -12, 6),
+      new V(x * 6, -15, 11),
+    ])
+    helmet.add(new T.Mesh(new T.TubeGeometry(line, 12, 0.76, 6), hide))
+  }
+  rifle.traverse((o) => {
+    if (o.isMesh) {
+      o.material = o.material.clone()
+      o.material.color.multiplyScalar(0.26)
+    }
+  })
+  // Soft webbing and a sectioned pack in the local frame of the upper spine.
+  const pack = new T.Group()
+  const webbing = coat.clone()
+  webbing.color.set(0x756243)
+  bone('Spine2').add(pack)
+  const pad = (m, x, y, z, w, h, d) => {
+    const g = new T.SphereGeometry(1, 20, 16),
+      p = g.attributes.position
+    const f = (t) => Math.sign(t) * Math.pow(Math.abs(t), 0.32)
+    for (let i = 0; i < p.count; i++) {
+      const a = f(p.getX(i)),
+        b = f(p.getY(i)),
+        c = f(p.getZ(i))
+      p.setXYZ(i, a * w, b * h, c * d * (1 + 0.04 * Math.sin(9 * b + 4 * a)))
+    }
+    g.computeVertexNormals()
+    const o = new T.Mesh(g, m)
+    o.position.set(x, y, z)
+    o.castShadow = o.receiveShadow = true
+    pack.add(o)
+  }
+  pad(webbing, 0, 1, -15, 14.4, 17, 6)
+  pad(panel, 0, 4, -22, 13, 13, 3)
+  pad(webbing, 0, 4, -23, 12.7, 12.6, 2.5)
+  for (let i = 0; i < 4; i++)
+    pad(hide, 0, -5 + 4.4 * i, -25.34, 11.9, 1.24, 0.39)
+  for (let side of [-1, 1]) {
+    pad(panel, side * 9, 2, -25.51, 1.51, 13.55, 0.47)
+    pad(hide, side * 16, -4, -17, 3.64, 9.1, 4.87)
+    pad(panel, side * 16, 2, -17, 4.11, 2.5, 5)
+  }
+  pad(hide, 0, -13, -20, 13, 4.56, 5.13)
+  const aerial = new T.Mesh(new T.CylinderGeometry(0.18, 0.42, 24, 7), panel)
+  aerial.position.set(15, 15, -17)
+  aerial.rotation.z = -0.064
+  pack.add(aerial)
+  pad(panel, 15, 7, -17, 2.34, 5.23, 2.47)
   const arms = ['Left', 'Right'].map((side, i) => ({
     s: i * 2 - 1,
     upper: bone(side + 'Arm'),

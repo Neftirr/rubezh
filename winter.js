@@ -1,3 +1,4 @@
+import { fieldworks } from './earthworks.js'
 import { conifers } from './canopy.js'
 import * as T from './assets/three.module.min.js'
 const V = T.Vector3
@@ -44,7 +45,7 @@ export function winter({
    float patchy=sin(.61*w.x+sin(.83*w.y)+n*5.)+.63*cos(w.y*1.07+w.x*.56+crust.y)+.4*sin(2.2*w.y+1.6*w.x+4.*lumps.g);
    float trail=1.-smoothstep(.07,.26,abs(path-.74+crust.r*.4));
    patchy-=trail*.79;
-   float cover=amount*smoothstep(-.45,.46,patchy*.44+3.1*n+1.4*roughIce+smoothstep(.2,3.,path)*.56+${inside ? '-1.14' : forest ? '-.065' : '-.17'});
+   float cover=amount*smoothstep(-.45,.46,patchy*.44+3.1*n+1.4*roughIce+smoothstep(.2,3.,path)*.56+${inside ? '-1.14' : forest ? '-.66' : '-.34'});
    diffuseColor.rgb=mix(diffuseColor.rgb,ice*vec3(.69,.78,.9),cover);
    `,
         )
@@ -115,7 +116,7 @@ export function winter({
     rain,
     weather(dt) {
       amount.value = (cfg.snow ?? 100) / 100
-      frost.value = amount.value * (inside ? 0.11 : 1)
+      frost.value = amount.value * (inside ? 0.11 : forest ? 0.32 : 0.83)
       for (const b of banks) {
         b.visible = amount.value > 0.01
         b.scale.y = Math.max(0.015, amount.value)
@@ -159,12 +160,12 @@ export function grove({
   fill,
 }) {
   scene.remove(fill)
-  scene.fog = new T.FogExp2(0xb6c4ce, 0.033)
+  scene.fog = new T.FogExp2(0xbdb9b2, 0.023)
   scene.backgroundIntensity = 1.65
-  scene.environmentIntensity = 0.22
-  sun.position.set(-18, 17, -29)
+  scene.environmentIntensity = 0.18
+  sun.position.set(-24, 16, -24)
   sun.color.set(0xffdbac)
-  sun.intensity = 5.1
+  sun.intensity = 8.4
   const bark = surface('pine_bark', 0x907e68),
     snow = surface('snow_02', 0xc2d0e0),
     wood = surface('pine_bark', 0x72604b)
@@ -181,6 +182,22 @@ export function grove({
     barrier(16 * s, 0, 1, 46, 0.01)
     barrier(0, 22 * s, 33, 1, 0.01)
   }
+  fieldworks({ scene, bake, barrier, rand, surface, wood })
+  brick = surface('broken_brick_wall', 0xd3a47e)
+  concrete = surface('damaged_plaster', 0x9b8a78)
+  function shard(x, y, z, w, h, d, m) {
+    const g = new T.BoxGeometry(w, h, d, 3, 2, 3),
+      p = g.attributes.position
+    for (let i = 0; i < p.count; i++) {
+      const a = p.getX(i),
+        b = p.getY(i),
+        c = p.getZ(i),
+        k = Math.sin(53 * a + 14 * b + c * 29 + x + z)
+      p.setXYZ(i, a + 0.022 * k, b + 0.026 * k, c + 0.037 * k)
+    }
+    g.computeVertexNormals()
+    bake(g.rotateZ(rand() * 0.12 - 0.06), m, x, y, z, 1.1)
+  }
   // Nave with open transepts, stepped remnants and double archivolts.
   for (let s of [-1, 1]) {
     for (let z of [4, -5]) {
@@ -188,18 +205,31 @@ export function grove({
       box(1.84 * s, 1.51, z, 0.88, 3.02, 1.3, concrete, false, 1.6)
       for (let h of [0.22, 2.88, 3.05])
         box(1.87 * s, h, z, 1.07, 0.17, 1.43, concrete)
-      for (let j = 0; j < 5; j++) {
-        const x = (1.68 + j * 0.47) * s,
-          h = 1.42 - j * 0.28 + rand() * 1.04
-        box(x, 3 + h / 2, z, 0.49, h, 0.95, brick, false, 2)
-        box(x, 3 + h, z, 0.53, 0.105, 1, snow)
-      }
+      for (let row = 0; row < 12; row++)
+        for (let j = 0; j < 7; j++) {
+          const x = 1.44 + 0.365 * j + (row % 2) * 0.16
+          if (
+            x > 3.9 ||
+            row >
+              1 + (3.87 - x) * (s === 1 ? 4 : 2.7) + Math.sin(j * 23 + z) * 1.5
+          )
+            continue
+          shard(
+            x * s,
+            3.09 + row * 0.165,
+            z,
+            0.374,
+            0.18,
+            0.96 + rand() * 0.1,
+            brick,
+          )
+        }
     }
     for (const z of [-3.26, 2.26]) {
       box(3.42 * s, 1.24, z, 0.79, 2.48, 2.6, brick, true, 2)
       for (let j = 0; j < 6; j++) {
         let h = rand() * 1.7 + 0.17
-        box(3.42 * s, 2.46 + h / 2, z - 1.08 + j * 0.43, 0.79, h, 0.43, brick)
+        shard(3.42 * s, 2.46 + h / 2, z - 1.08 + j * 0.43, 0.79, h, 0.43, brick)
       }
     }
     // Timber breastworks, with passageways between them.
@@ -229,7 +259,21 @@ export function grove({
           0.19,
           wood,
         )
-      box(x * s, 1.22, z, len, 0.08, 0.23, snow)
+      for (let j = 0; j < 5; j++) {
+        const axis = ((j - 2) * len) / 5
+        bake(
+          new T.SphereGeometry(1, 10, 6).scale(
+            len * 0.141,
+            0.06 + 0.036 * Math.cos(j + z),
+            0.135,
+          ),
+          snow,
+          x * s + axis,
+          1.143,
+          z,
+          1.87,
+        )
+      }
     }
   }
   for (let z of [4, -5]) {
@@ -265,7 +309,7 @@ export function grove({
             continue
           bake(
             new T.BoxGeometry(0.37, 0.2, 0.125).rotateZ(0.024 * Math.cos(j)),
-            j % 4 ? brick : concrete,
+            j % 7 ? brick : concrete,
             x * side,
             y,
             z + 0.44,
@@ -313,7 +357,7 @@ export function grove({
   }
   const crowns = conifers(scene)
   function tree(x, z, near) {
-    let r = 0.12 + rand() * 0.21,
+    let r = 0.088 + rand() * 0.156,
       h = rand() < 0.13 ? 1 + rand() * 4 : 10 + rand() * 14
     const g = new T.CylinderGeometry(
       r * 0.39,
@@ -336,7 +380,7 @@ export function grove({
       uv.setY(i, (u * h) / 2.5)
     }
     g.computeVertexNormals()
-    crowns.add(x, z, h, lean, near)
+    if (Math.sin(x * 11 + z) > 0.25) crowns.add(x, z, h, lean, near)
     bake(g, bark, x, h / 2 - 0.08, z, 0)
     if (near) barrier(x, z, r * 1.65, r * 1.65, h)
     for (let i = 0; i < (near ? 23 : 9); i++) {
@@ -385,7 +429,8 @@ export function grove({
   for (let i = 0; i < 1550; i++) {
     let x = rand() * 35 - 17,
       z = rand() * 46 - 23
-    if (Math.abs(x) < 3 && Math.abs(z) < 5) continue
+    if ((Math.abs(x) < 3 && Math.abs(z) < 5) || (z > 11 && Math.abs(x) < 1.3))
+      continue
     let h = 0.08 + rand() * 0.36
     for (let j = 0; j < 4; j++)
       rod(x, 0.01, z, (rand() - 0.5) * h, h * rand(), (rand() - 0.5) * h, 0.008)

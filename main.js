@@ -8,7 +8,7 @@ const $ = (id) => document.getElementById(id)
 const cfg = {
   hall: true,
   woods: false,
-  hd: false,
+  hd: (navigator.deviceMemory ?? 4) >= 8,
   snow: 100,
   sens: 85,
   motion: 75,
@@ -36,11 +36,15 @@ function save() {
 save()
 detail(cfg.hd)
 function level() {
+  $('menu').dataset.map = cfg.woods ? 'forest' : cfg.hall ? 'level' : 'yard'
+  $('help').querySelector('p').textContent = cfg.woods
+    ? 'Переживи три волны. Между волнами пополняются здоровье и боезапас.'
+    : 'Зачисти сектор от пяти противников.'
   $('level').setAttribute('aria-pressed', String(cfg.hall))
   $('yard').setAttribute('aria-pressed', String(!cfg.hall && !cfg.woods))
   $('forest').setAttribute('aria-pressed', String(cfg.woods))
   document.querySelector('.objective').innerHTML = cfg.woods
-    ? 'Зомби <b> / </b> Выжить 3 волны'
+    ? 'Выживание <b> / </b> 3 волны заражённых'
     : 'Зачистка <b> / </b> 5 противников'
   $('place').textContent = cfg.woods
     ? '58° 04′ N   45° 12′ E'
@@ -92,7 +96,7 @@ function panel(help) {
 $('controls').onclick = () => panel(true)
 $('settings').onclick = () => panel(false)
 $('close').onclick = $('back').onclick = () => $('panel').close()
-function menu(next, title) {
+function menu(next, title, result) {
   $('forest').disabled =
     $('yard').disabled =
     $('level').disabled =
@@ -104,7 +108,16 @@ function menu(next, title) {
   if (document.pointerLockElement) document.exitPointerLock()
   $('menu').hidden = false
   $('hud').hidden = true
-  $('mode').textContent = title
+  $('menu').dataset.state = next
+  const done = next === 'end'
+  $('mode').textContent = done ? 'ОТЧЁТ ОБ ОПЕРАЦИИ' : title
+  document.querySelector('#home h1').textContent = done
+    ? title
+    : next === 'pause'
+      ? 'ПАУЗА'
+      : 'РУБЕЖ'
+  if (done) document.querySelector('.objective').textContent = result
+  else level()
   $('start').querySelector('span').textContent =
     next === 'pause'
       ? 'Продолжить'
@@ -113,7 +126,7 @@ function menu(next, title) {
         : 'Ещё раз'
   $('quit').hidden = next === 'home'
 }
-$('quit').onclick = () => menu('home', 'ОДИНОЧНАЯ ИГРА')
+$('quit').onclick = () => menu('home', 'ВЫБОР ОПЕРАЦИИ')
 function pause() {
   if (state === 'play') menu('pause', 'ПАУЗА')
 }
@@ -138,7 +151,13 @@ $('start').onclick = async () => {
       renderer ??= new T.WebGLRenderer({ powerPreference: 'high-performance' })
       document.body.prepend(renderer.domElement)
       capture()
-      ready ??= loadModels(renderer, cfg.woods)
+      $('loading').textContent = 'ЗАГРУЗКА СЕКТОРА'
+      ready ??= loadModels(renderer, cfg.woods, cfg.hall, (current, total) => {
+        $('loading').textContent =
+          current === total
+            ? 'ПОДГОТОВКА СЦЕНЫ'
+            : 'МОДЕЛИ   ' + current + ' / ' + total
+      })
       await ready
       $('start').disabled = false
       $('forest').disabled = $('yard').disabled = $('level').disabled = false
@@ -148,13 +167,8 @@ $('start').onclick = async () => {
       (win, n, t) =>
         menu(
           'end',
-          (win ? 'ВЫПОЛНЕНО' : 'ПОРАЖЕНИЕ') +
-            ' / ' +
-            n +
-            ' ИЗ ' +
-            (cfg.woods ? 15 : 5) +
-            ' / ' +
-            t,
+          win ? 'ПОБЕДА' : 'ПОРАЖЕНИЕ',
+          n + ' ИЗ ' + (cfg.woods ? 15 : 5) + '   ·   ' + t,
         ),
       renderer,
     )
@@ -241,7 +255,7 @@ function animateMenu(time) {
   if (!cfg.snow || matchMedia('(prefers-reduced-motion: reduce)').matches)
     return
   const t = time * 0.001
-  ctx.globalAlpha = cfg.snow / 100
+  ctx.globalAlpha = cfg.snow / 170
   for (let i = 0; i < 9; i++) {
     const x = ((t * 0.042 + i * 0.28) % 1.6) - 0.3
     ctx.setTransform(
@@ -263,7 +277,7 @@ function animateMenu(time) {
     const d = 0.16 + p[2] ** 3
     p[0] = (p[0] + dt * d * (0.083 + 0.045 * Math.sin(p[1] * 9 + t)) + 1) % 1
     p[1] = (p[1] + dt * (0.036 + 0.119 * d)) % 1
-    ctx.globalAlpha = ((0.23 + 0.46 * d) * cfg.snow) / 100
+    ctx.globalAlpha = ((0.23 + 0.46 * d) * cfg.snow) / (cfg.hall ? 320 : 140)
     ctx.fillStyle = '#e3eef6'
     ctx.beginPath()
     ctx.ellipse(w * p[0], h * p[1], d * 1.35, d * 2.35, -0.52, 0, Math.PI * 2)

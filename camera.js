@@ -101,6 +101,7 @@ export function rig(config, renderer) {
     exposure: { value: 1 },
 
     clock: { value: 0 },
+    lost: { value: 0 },
     lens: { value: 1 },
     aspect: { value: 1 },
     dotEnabled: { value: 0 },
@@ -116,7 +117,7 @@ export function rig(config, renderer) {
         fragmentShader: `
   varying vec2 v;
   uniform sampler2D frame,depthView,contact;uniform vec2 aoStep;uniform float useAO;
-  uniform float clock,lens,aspect,dotEnabled;
+  uniform float lost,clock,lens,aspect,dotEnabled;
   uniform vec2 reticle,movement;uniform float exposure;
   float noise(vec2 p){return fract(52.982*fract(dot(vec2(.06711,.005837),p)));}
   void main(){
@@ -125,11 +126,14 @@ export function rig(config, renderer) {
    float r=dot(optical,optical);
    float edge=smoothstep(.047,.326,r);
    vec2 q=.5+p*(1.+lens*(r*.54-.187));
-   vec2 shift=(q-.5)*edge*.012*lens;
+   float staticNoise=noise(vec2(floor(q.y*190.),floor(48.*clock)))-.5;
+   float glitch=exp(-19.*abs(lost-.71))+smoothstep(1.63,2.1,lost);
+   q.x+=glitch*.026*staticNoise;
+   vec2 shift=(q-.5)*(edge*.009*lens+glitch*.021);
    float z=texture2D(depthView,q).x;
    float range=.027/(3.-z*2.991);
    float defocus=1.-smoothstep(.10,.39,range);
-   vec2 blur=vec2(1./aspect,1.)*lens*(edge*edge*.007+defocus*.012+.00087);
+   vec2 blur=vec2(1./aspect,1.)*lens*(edge*edge*.005+defocus*.006+.00054+.012*glitch);
    vec3 col=vec3(0.);
    for(int i=0;i<7;i++){
     float f=float(i);
@@ -157,9 +161,11 @@ export function rig(config, renderer) {
    col=mix(vec3(lum),col,.74);
    col*=mix(vec3(.86,.95,1.04),vec3(1.035,1.01,.966),smoothstep(.06,.68,lum));
    col+=vec3(.002,.003,.004);
-   vec3 rim=smoothstep(vec3(.268,.262,.256),vec3(.309,.304,.298),vec3(r));
+   vec3 rim=smoothstep(vec3(.299,.293,.287),vec3(.364,.359,.354),vec3(r));
    col*=1.-lens*(.27*edge+.73*rim);
-   gl_FragColor=vec4(col,1.);
+   col=mix(col,vec3(lum)*vec3(.59,.67,.72),smoothstep(.17,1.04,lost));
+   col=(col+glitch*.12*staticNoise)*(1.-smoothstep(1.75,2.21,lost));
+   gl_FragColor=vec4(max(col,vec3(0.)),1.);
    #include <colorspace_fragment>
    gl_FragColor.rgb+=lens*(noise(gl_FragCoord.xy+fract(clock)*237.)-.5)*.042;
    if(dotEnabled>.5 && length((q-reticle)*vec2(aspect,1.))<.0026)gl_FragColor.rgb=vec3(1.);
@@ -195,7 +201,8 @@ export function rig(config, renderer) {
   window.addEventListener('resize', size)
   let adapted = 1,
     last = 0
-  function render(t, aim, reticle, dx, dy) {
+  function render(t, aim, reticle, dx, dy, lost = 0) {
+    uniforms.lost.value = lost
     const dt = Math.max(0.001, t - last)
     last = t
     uniforms.movement.value.set(dx * 0.048, dy * 0.069)
@@ -219,7 +226,7 @@ export function rig(config, renderer) {
     }
     adapted = T.MathUtils.damp(
       adapted,
-      inside ? 2.29 - day * 0.94 : 1.42,
+      inside ? 2.15 - day * 0.92 : config.woods ? 1.57 : 1.28,
       3.8,
       dt,
     )
@@ -233,7 +240,7 @@ export function rig(config, renderer) {
       (inside ? 0.95 + day * 2.17 : 1.55) + burst.intensity * 0.116
     uniforms.clock.value = t
     uniforms.lens.value = +config.lens
-    uniforms.dotEnabled.value = +(config.dot && aim < 0.7)
+    uniforms.dotEnabled.value = +(config.dot && aim < 0.7 && !lost)
     uniforms.reticle.value.copy(reticle)
     const { ground, rain, reflection } = yard
     reflection.value = !inside && !config.woods && config.quality >= 70 ? 1 : 0

@@ -44,11 +44,16 @@
       <div class="rec"><i></i> REC <span id="time">00:00</span></div>
       <div id="count"></div>
       <div id="ammo"></div>
+      <div id="health"></div>
       <div id="info"></div>
       <div id="damage"></div>
     </div>
     <main id="menu">
-      <div class="vista" aria-hidden="true"></div>
+      <div class="vista" aria-hidden="true">
+        <div class="level"></div>
+        <div class="yard"></div>
+        <div class="forest"></div>
+      </div>
       <canvas id="flurry" aria-hidden="true"></canvas>
       <header>
         <div class="brand">
@@ -76,10 +81,12 @@
       </header>
       <section id="home">
         <div class="eyebrow">
-          <em></em><span id="mode">ОДИНОЧНАЯ ИГРА</span>
+          <em></em><span id="mode">ВЫБОР ОПЕРАЦИИ</span>
         </div>
         <h1>РУБЕЖ</h1>
-        <div class="objective">Зачистка <b> / </b> 5 противников</div>
+        <div class="objective" aria-live="polite">
+          Зачистка <b> / </b> 5 противников
+        </div>
         <div class="maps" role="group" aria-label="Локация">
           <button id="level" aria-pressed="true">
             <small>01</small><span>Цех 04</span>
@@ -88,7 +95,7 @@
             <small>02</small><span>Промзона</span>
           </button>
           <button id="forest" aria-pressed="false">
-            <small>03</small><span>Лес <strong>Зомби</strong></span>
+            <small>03</small><strong>Зомби</strong><span>Лес</span>
           </button>
         </div>
         <nav>
@@ -108,7 +115,7 @@
         </nav>
       </section>
       <footer>
-        <span><strong>ALPHA</strong> &nbsp; V.0.5.0</span>
+        <span><strong>ALPHA</strong> &nbsp; V.0.6.0</span>
         <div><span id="place">56° 19′ N &nbsp; 44° 00′ E</span></div>
       </footer>
     </main>
