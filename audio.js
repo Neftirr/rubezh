@@ -95,3 +95,30 @@ export function bang(v = 1, pan = 0, pistol = false) {
   noise(1000, 1.3, 0.28 * v, 0.13, pan)
   noise(6400, 0.075, 0.13 * v, 0.115, 0.6)
 }
+
+export function growl(volume, pan) {
+  if (!ctx) return
+  const now = ctx.currentTime,
+    f = ctx.createBiquadFilter(),
+    amp = ctx.createGain(),
+    lr = ctx.createStereoPanner()
+  f.type = 'bandpass'
+  f.frequency.setValueAtTime(630, now)
+  f.frequency.exponentialRampToValueAtTime(240, now + 0.84)
+  lr.pan.value = pan
+  amp.gain.setValueAtTime(0.0001, now)
+  amp.gain.exponentialRampToValueAtTime(volume, now + 0.16)
+  amp.gain.exponentialRampToValueAtTime(0.0001, now + 1.16)
+  f.connect(amp).connect(lr).connect(master)
+  lr.connect(send)
+  for (const hz of [74, 79, 107]) {
+    const o = ctx.createOscillator()
+    o.type = 'sawtooth'
+    o.frequency.setValueAtTime(hz + Math.random() * 20, now)
+    o.frequency.linearRampToValueAtTime(hz * 0.65, now + 1.16)
+    o.connect(f)
+    o.start(now)
+    o.stop(now + 1.2)
+  }
+  noise(920, 0.72, volume, 0.1, pan)
+}

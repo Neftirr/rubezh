@@ -496,3 +496,17 @@ input[type='range'] {
     width: 145px;
   }
 }
+
+.maps {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 9px;
+}
+.maps span {
+  font-size: clamp(12px, 1.1vw, 20px);
+  left: 8px;
+  white-space: nowrap;
+}
+#panel {
+  max-height: 92vh;
+  overflow-y: auto;
+}

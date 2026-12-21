@@ -85,6 +85,9 @@
           <button id="yard" aria-pressed="false">
             <img src="assets/site.jpg" alt="" /><span>Промзона</span>
           </button>
+          <button id="forest" aria-pressed="false">
+            <img src="assets/grove.jpg" alt="" /><span>Лес · Зомби</span>
+          </button>
         </div>
         <nav>
           <button id="start" class="primary">
@@ -103,7 +106,7 @@
         </nav>
       </section>
       <footer>
-        <span><strong>ALPHA</strong> &nbsp; V.0.3.0</span>
+        <span><strong>ALPHA</strong> &nbsp; V.0.4.0</span>
         <div><span id="place">56° 19′ N &nbsp; 44° 00′ E</span> <s></s></div>
       </footer>
     </main>
@@ -128,6 +131,11 @@
           >Разрешение 3D <output></output
           ><input id="quality" type="range" min="40" max="120" step="10"
         /></label>
+        <label
+          >Снег <output></output
+          ><input id="snow" type="range" min="0" max="100" step="10"
+        /></label>
+        <label>Текстуры 2К <input id="hd" type="checkbox" /></label>
         <label>Эффект объектива <input id="lens" type="checkbox" /></label>
         <label>Точка прицела <input id="dot" type="checkbox" /></label>
       </div>

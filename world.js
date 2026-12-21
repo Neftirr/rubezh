@@ -1,12 +1,33 @@
+import { winter, grove } from './winter.js'
 import { hall } from './hall.js'
 import { prop } from './models.js'
 import * as T from './assets/three.module.min.js'
 const V = T.Vector3,
   loader = new T.TextureLoader()
+const textures = new Map()
+let high = false
+export function detail(value) {
+  if (high === value) return
+  high = value
+  for (const [name, t] of textures) {
+    if (name === 'sky') continue
+    loader.load('assets/' + (value ? 'hd/' : '') + name + '.webp', (other) => {
+      if (value === high) {
+        t.image = other.image
+        t.needsUpdate = true
+      }
+    })
+  }
+}
 export function tex(name, normal = false) {
-  const t = loader.load('assets/' + name + (normal ? '_n' : '') + '.webp')
+  const file = name + (normal ? '_n' : '')
+  if (textures.has(file)) return textures.get(file)
+  const t = loader.load(
+    'assets/' + (high && name !== 'sky' ? 'hd/' : '') + file + '.webp',
+  )
+  textures.set(file, t)
   t.wrapS = t.wrapT = T.RepeatWrapping
-  t.anisotropy = 4
+  t.anisotropy = 8
   if (!normal) t.colorSpace = T.SRGBColorSpace
   return t
 }
@@ -48,7 +69,8 @@ export function halo(parent, x, y, z, size, color = 0xff8024) {
   parent.add(s)
   return s
 }
-export function makeYard(scene, mirror, inside) {
+export function makeYard(scene, mirror, inside, cfg) {
+  const forest = cfg.woods
   let seed = 812
   function rand() {
     seed = (seed * 16807) % 2147483647
@@ -102,9 +124,11 @@ export function makeYard(scene, mirror, inside) {
     glass = solid(0x263645, 0.45, 0.17)
   const light = new T.MeshBasicMaterial({ color: 0xffe6af }),
     litWindow = new T.MeshBasicMaterial({ color: 0xc38c57 })
-  const road = inside
-    ? surface('concrete_debris', 0xc6c5c6, 0.96)
-    : surface('worn_asphalt', 0x65696b, 0.54)
+  const road = forest
+    ? surface('forest_ground_05', 0x85807a)
+    : inside
+      ? surface('concrete_debris', 0xc6c5c6, 0.96)
+      : surface('worn_asphalt', 0x65696b, 0.54)
   const ground = new T.Mesh(new T.PlaneGeometry(96, 96), road)
   ground.rotation.x = -Math.PI / 2
   ground.receiveShadow = true
@@ -124,7 +148,7 @@ export function makeYard(scene, mirror, inside) {
     }
   // Reflect the yard through irregular shallow puddles on the asphalt.
   const reflection = { value: 1 }
-  if (!inside)
+  if (!inside && !forest)
     road.onBeforeCompile = (s) => {
       s.uniforms.reflected = { value: mirror.texture }
       s.uniforms.wet = reflection
@@ -240,7 +264,20 @@ export function makeYard(scene, mirror, inside) {
       scene.add(p)
     }
   }
-  if (inside) {
+  if (forest)
+    grove({
+      scene,
+      rand,
+      bake,
+      box,
+      bounds,
+      surface,
+      brick,
+      concrete,
+      sun,
+      fill,
+    })
+  else if (inside) {
     scene.remove(fill)
     scene.fog = new T.FogExp2(0x9b9b93, 0.013)
     scene.backgroundIntensity = 4.5
@@ -451,6 +488,7 @@ export function makeYard(scene, mirror, inside) {
       m.name === 'scrap'
     )
       mesh.userData.surface = 'metal'
+    if (m.name === 'wood') mesh.userData.surface = 'wood'
     mesh.castShadow = mesh.receiveShadow = true
     scene.add(mesh)
   }
@@ -479,65 +517,10 @@ export function makeYard(scene, mirror, inside) {
     o.rotation.x = -Math.PI / 2
     scene.add(o)
   }
-  const drops = new Float32Array(1800 * 6),
-    rainGeo = new T.BufferGeometry()
-  for (let i = 0; i < drops.length; i += 6) {
-    drops[i] = rand() * 32 - 16
-    drops[i + 1] = rand() * 12
-    drops[i + 2] = rand() * 44 - 22
-    drops[i + 3] = drops[i] - 0.035
-    drops[i + 4] = drops[i + 1] + 0.3
-    drops[i + 5] = drops[i + 2]
-  }
-  rainGeo.setAttribute('position', new T.BufferAttribute(drops, 3))
-  let rain = new T.LineSegments(
-    rainGeo,
-    new T.LineBasicMaterial({
-      color: 0xd9e8ff,
-      transparent: true,
-      opacity: 0.079,
-      depthWrite: false,
-    }),
-  )
-  const dust = new T.Group()
-  if (!inside) scene.add(rain)
-  else {
-    const points = []
-    for (let j = 0; j < 1090; j++)
-      points.push(rand() * 30 - 15, rand() * 4.6, rand() * 42 - 21)
-    const specks = new T.BufferGeometry()
-    specks.setAttribute('position', new T.Float32BufferAttribute(points, 3))
-    dust.add(
-      new T.Points(
-        specks,
-        new T.PointsMaterial({
-          color: 0xfff6de,
-          transparent: true,
-          opacity: 0.112,
-          depthWrite: false,
-          size: 0.006,
-        }),
-      ),
-    )
-    scene.add(dust)
-  }
   return {
     bounds,
     ground,
-    rain,
     reflection,
-    weather(dt) {
-      if (inside) {
-        dust.position.y = 0.12 * Math.sin(performance.now() * 0.00058)
-        dust.position.x = 0.17 * Math.cos(performance.now() * 0.00046)
-        return
-      }
-      for (let i = 1; i < drops.length; i += 6) {
-        drops[i] -= dt * 14
-        if (drops[i] < 0) drops[i] += 12
-        drops[i + 3] = drops[i] + 0.3
-      }
-      rainGeo.attributes.position.needsUpdate = true
-    },
+    ...winter({ scene, road, tex, inside, forest, rand, glow, cfg }),
   }
 }

@@ -12,7 +12,7 @@ export function rig(config, renderer) {
     camera = new T.PerspectiveCamera(76, 1, 0.04, 110)
   const mirror = new T.WebGLRenderTarget(640, 360),
     refCam = camera.clone()
-  const yard = makeYard(scene, mirror, inside)
+  const yard = makeYard(scene, mirror, inside, config)
   const arms = new T.Scene(),
     eye = new T.PerspectiveCamera(65, 1, 0.009, 3),
     weapon = new T.Group()
@@ -25,6 +25,22 @@ export function rig(config, renderer) {
   rimLight.position.set(1, 1.35, -1.7)
   arms.add(rimLight)
   const guns = equipment(weapon)
+  key.castShadow = true
+  Object.assign(key.shadow.camera, {
+    left: -0.87,
+    right: 0.87,
+    bottom: -0.87,
+    top: 0.87,
+    near: 0.25,
+    far: 7,
+  })
+  key.shadow.mapSize.set(1024, 1024)
+  key.shadow.normalBias = 0.00075
+  key.shadow.bias = -0.00015
+  weapon.traverse((o) => {
+    if (o.isMesh && !o.material.transparent)
+      o.receiveShadow = o.castShadow = true
+  })
   const burst = new T.PointLight(0xff9b54, 0, 4)
   const lamp = new T.SpotLight(0xfff6df, 0, 32, 0.39, 0.78, 1.3)
   scene.add(burst, lamp, lamp.target)
@@ -109,7 +125,7 @@ export function rig(config, renderer) {
    float r=dot(optical,optical);
    float edge=smoothstep(.047,.326,r);
    vec2 q=.5+p*(1.+lens*(r*.54-.187));
-   vec2 shift=(q-.5)*edge*.018*lens;
+   vec2 shift=(q-.5)*edge*.012*lens;
    float z=texture2D(depthView,q).x;
    float range=.027/(3.-z*2.991);
    float defocus=1.-smoothstep(.10,.39,range);
@@ -220,7 +236,7 @@ export function rig(config, renderer) {
     uniforms.dotEnabled.value = +(config.dot && aim < 0.7)
     uniforms.reticle.value.copy(reticle)
     const { ground, rain, reflection } = yard
-    reflection.value = !inside && config.quality >= 70 ? 1 : 0
+    reflection.value = !inside && !config.woods && config.quality >= 70 ? 1 : 0
     if (reflection.value) {
       refCam.copy(camera)
       refCam.position.y *= -1
@@ -250,6 +266,7 @@ export function rig(config, renderer) {
       renderer.setRenderTarget(screen)
     }
     renderer.clearDepth()
+    key.castShadow = config.quality >= 80
     renderer.render(arms, eye)
     renderer.setRenderTarget(null)
     renderer.clear()

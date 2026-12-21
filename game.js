@@ -2,7 +2,7 @@ import { surfaces } from './impacts.js'
 import * as T from './assets/three.module.min.js'
 import { rig } from './camera.js'
 import { soldier } from './actors.js'
-import { noise, bang } from './audio.js'
+import { noise, bang, growl } from './audio.js'
 const V = T.Vector3,
   clamp = T.MathUtils.clamp,
   damp = T.MathUtils.damp,
@@ -78,22 +78,34 @@ export function game(cfg, end, renderer) {
     torch,
     ending
   const hits = surfaces(scene)
-  const bots = Array.from({ length: 5 }, (_, i) => soldier(scene, i))
-  const spawn = cfg.hall
+  const zombie = !!cfg.woods,
+    total = zombie ? 15 : 5
+  let wave = 1,
+    intermission = 0
+  const bots = Array.from({ length: 5 }, (_, i) => soldier(scene, i, zombie))
+  const spawn = zombie
     ? [
-        [0.2, 6],
-        [12, 4],
-        [-11, -6],
-        [0, -12],
-        [9, -19],
-      ]
-    : [
-        [-2, 5],
-        [11, 2],
-        [-12, -5],
+        [0, 5],
+        [9, 1],
+        [-9, -5],
         [1, -10],
         [8, -19],
       ]
+    : cfg.hall
+      ? [
+          [0.2, 6],
+          [12, 4],
+          [-11, -6],
+          [0, -12],
+          [9, -19],
+        ]
+      : [
+          [-2, 5],
+          [11, 2],
+          [-12, -5],
+          [1, -10],
+          [8, -19],
+        ]
   let kickV = 0,
     slideV = 0,
     twist = 0,
@@ -207,12 +219,54 @@ export function game(cfg, end, renderer) {
       f.obj.visible = false
       f.age = 0
     }
+    wave = 1
+    intermission = 0
+    deploy()
+  }
+  function deploy() {
+    const choices = []
+    if (zombie) {
+      paths()
+      for (let x = -14; x <= 14; x++)
+        for (let z = -20; z <= 20; z++) {
+          const cost = field[index(x, z)]
+          if (
+            cost > 13 &&
+            cost < 999 &&
+            Math.hypot(x - player.x, z - player.z) > 11
+          )
+            choices.push([x, z])
+        }
+    }
     bots.forEach((b, i) => {
-      b.body.position.set(spawn[i][0], 0, spawn[i][1])
+      let [x, z] = spawn[i]
+      if (
+        zombie &&
+        (wave > 1 || field[index(x, z)] < 0 || field[index(x, z)] === 999)
+      ) {
+        for (let j = 0; j < 80 && choices.length; j++) {
+          ;[x, z] = choices[Math.floor(Math.random() * choices.length)]
+          if (
+            !bots
+              .slice(0, i)
+              .some(
+                (other) => other.body.position.distanceTo(new V(x, 0, z)) < 5,
+              )
+          )
+            break
+        }
+      }
+      b.body.position.set(x, 0, z)
       b.body.rotation.set(0, Math.PI, 0, 'YXZ')
       b.reset()
       Object.assign(b, {
-        life: 100,
+        life: zombie ? 80 + wave * 22 : 145,
+        rush: i % 2 === 1,
+        wind: 0,
+        dodge: 0,
+        stuck: 0,
+        reroute: 0,
+        voice: i * 0.83 + 1,
         wait: 3.2 + i * 0.36,
         alert: 0,
         walk: 0,
@@ -305,7 +359,7 @@ export function game(cfg, end, renderer) {
     queued = 0
     lockedShot = pistol && trigger
     ammo--
-    flash = 0.038
+    flash = 0.029
     bang(1, 0, pistol)
     let dir = new V((reticle.x - 0.5) * 2, (reticle.y - 0.5) * 2, 0.5)
       .unproject(camera)
@@ -347,12 +401,16 @@ export function game(cfg, end, renderer) {
       victim.hit()
       victim.stagger = 0.3
       victim.alert = 8
+      victim.dodge = 1.35
+      victim.side *= -1
+      victim.wind = 0
       victim.wait += 0.21
       noise(380, 0.14, 0.8, 0.046)
       if (victim.life <= 0) {
         victim.collapse = victim.falling(yard.bounds, dir, victim.velocity)
         points++
-        if (points === 5) ending = 1.64
+        if (points === total) ending = 1.64
+        else if (zombie && points % 5 === 0) intermission = 4
       }
     } else if (info) {
       const normal = hits.impact(info, dir)
@@ -404,6 +462,16 @@ export function game(cfg, end, renderer) {
       }
   }
   function enemies(dt) {
+    if (intermission > 0 && !ending) {
+      intermission = Math.max(0, intermission - dt)
+      if (!intermission) {
+        wave++
+        hp = Math.min(100, hp + 28)
+        reserve += pistol ? 15 : 30
+        deploy()
+        noise(113, 0.79, 0.51)
+      }
+    }
     if (Math.floor(time * 5) !== Math.floor((time - dt) * 5) || time <= dt)
       paths()
     for (let b of bots) {
@@ -418,17 +486,36 @@ export function game(cfg, end, renderer) {
         dir = camera.position.clone().sub(eyePos),
         dist = dir.length()
       dir.normalize()
-      let seen = dist < 27 && wall(eyePos, dir) > dist
+      let seen = dist < (zombie ? 55 : 32) && wall(eyePos, dir) > dist
+      b.reroute = Math.max(0, b.reroute - dt)
+      if (zombie) {
+        b.voice -= dt
+        if (b.voice < 0 && dist < 17) {
+          growl(
+            (1 - dist / 18) * 0.28,
+            dir.z * Math.sin(yaw) - dir.x * Math.cos(yaw),
+          )
+          b.voice = 3.6 + Math.random() * 5
+        }
+        if (b.reroute && dist > 2) seen = false
+      }
       b.wait -= dt
       b.stagger = Math.max(0, b.stagger - dt)
       b.rearm = Math.max(0, b.rearm - dt)
       b.rest = damp(b.rest, !seen || b.rearm > 0 ? 1 : 0, 10, dt)
       b.duck = damp(b.duck, b.stagger || b.rearm ? 1 : 0, 9, dt)
       b.alert -= dt
-      if (seen) b.alert = 5
+      b.dodge = Math.max(0, b.dodge - dt)
+      if (seen) {
+        b.alert = 7
+        if (!zombie)
+          for (const peer of bots)
+            if (peer.body.position.distanceTo(p) < 11)
+              peer.alert = Math.max(peer.alert, 3)
+      }
       let dx = 0,
         dz = 0
-      if (!seen && (b.alert > 0 || time > 25)) {
+      if (!seen && (zombie || b.alert > 0 || time > 16)) {
         let x = Math.round(p.x),
           z = Math.round(p.z),
           best = 999
@@ -447,7 +534,52 @@ export function game(cfg, end, renderer) {
           -dt * 5.4,
           dt * 5.4,
         )
-        if (dist > 15) {
+        if (zombie) {
+          if (dist > 1.36) {
+            dx = dir.x
+            dz = dir.z
+          }
+          if (b.wind > 0) {
+            b.wind = Math.max(0, b.wind - dt)
+            if (!b.wind && dist < 1.96 && !ending) {
+              hp -= 16 + wave * 2
+              damage = 1
+              drift += random() * 0.13
+              noise(200, 0.32, 0.94)
+              if (hp <= 0) ending = 0.68
+            }
+          } else if (
+            dist < 1.76 &&
+            b.wait <= 0 &&
+            !b.stagger &&
+            !ending &&
+            Math.cos(turn) > 0.7
+          ) {
+            b.wind = 0.44
+            b.wait = 1.58
+            noise(130, 0.4, 0.58)
+          }
+        } else if (b.rearm || b.dodge > 0) {
+          // Choose a reachable retreat that breaks line of sight.
+          let best = -Infinity
+          for (let [a, c] of dirs) {
+            const q = p.clone()
+            move(q, a * 2, c * 2, 0.34)
+            const away = q.distanceTo(player)
+            q.y = 1.2
+            const back = camera.position.clone().sub(q)
+            const score =
+              (wall(q, back.normalize()) < away - 0.4 ? 5 : 0) +
+              away -
+              dist +
+              (a * dir.z - c * dir.x) * b.side
+            if (score > best) {
+              best = score
+              dx = q.x - p.x
+              dz = q.z - p.z
+            }
+          }
+        } else if (dist > (b.rush ? 7 : 15)) {
           dx = dir.x
           dz = dir.z
         } else if (dist > 4 && Math.sin(time * 1.76 + b.side) > 0.05) {
@@ -455,6 +587,7 @@ export function game(cfg, end, renderer) {
           dz = -dir.x * b.side
         }
         if (
+          !zombie &&
           b.wait <= 0 &&
           !ending &&
           Math.cos(turn) > 0.96 &&
@@ -462,7 +595,7 @@ export function game(cfg, end, renderer) {
           !b.stagger &&
           !b.rearm
         ) {
-          b.wait = 0.79 + Math.random() * 0.61
+          b.wait = 0.64 + Math.random() * 0.54
           if (!--b.rounds) {
             b.rounds = 11
             b.rearm = 2.2
@@ -479,7 +612,7 @@ export function game(cfg, end, renderer) {
               0.76,
             )
           ) {
-            hp -= 24
+            hp -= 27
             damage = 1
             noise(260, 0.31, 1)
             drift += random() * 0.065
@@ -496,16 +629,30 @@ export function game(cfg, end, renderer) {
               hits.impact(info, miss)
           }
         }
-      } else b.wait = Math.max(0.88, b.wait)
+      } else {
+        b.wind = 0
+        b.wait = Math.max(zombie ? 0 : 0.72, b.wait)
+      }
       const pace = b.stagger
         ? 0.09
-        : b.rearm
-          ? 0.53
-          : seen
-            ? 1.14
-            : b.alert > 0
-              ? 2.45
-              : 1.55
+        : zombie
+          ? 1.42 + wave * 0.43 + (b.rush ? 0.58 : 0)
+          : b.rearm || b.dodge > 0
+            ? 1.68
+            : seen
+              ? 1.14
+              : b.alert > 0
+                ? 2.45
+                : 1.55
+      for (const other of bots) {
+        if (other === b || other.life <= 0) continue
+        const delta = p.clone().sub(other.body.position)
+        const gap = delta.length()
+        if (gap < 1.34) {
+          dx += delta.x * (1.34 - gap) * 1.8
+          dz += delta.z * (1.34 - gap) * 1.8
+        }
+      }
       b.velocity.lerp(
         new V(dx, 0, dz).normalize().multiplyScalar(pace),
         1 - Math.exp(-dt * 9),
@@ -523,7 +670,14 @@ export function game(cfg, end, renderer) {
           )
         )
           p.copy(old)
-        if (old.distanceTo(p) < dt * 0.3) b.side *= -1
+        if (old.distanceTo(p) < dt * 0.3) {
+          b.stuck += dt
+          if (b.stuck > 0.34) {
+            b.side *= -1
+            b.stuck = 0
+            b.reroute = 1.48
+          }
+        } else b.stuck = 0
         speed = p.distanceTo(old) / dt
         if (!seen) {
           const deltaYaw = Math.atan2(-delta.x, -delta.z) - b.body.rotation.y
@@ -549,6 +703,7 @@ export function game(cfg, end, renderer) {
         b.flash.visible,
         dist > 4 && dist < 15 && seen ? b.side : 0,
         b.rest,
+        b.wind,
       )
     }
   }
@@ -656,7 +811,8 @@ export function game(cfg, end, renderer) {
         [0.87, 1750, 0.51],
       ]) {
         const left = charge() * (1 - phase)
-        if (prev > left && reload <= left) noise(hz, 0.14, vol)
+        if ((phase < 0.8 || !ammo) && prev > left && reload <= left)
+          noise(hz, 0.14, vol)
       }
       if (!reload) {
         let n = Math.min((pistol ? 15 : 30) - ammo, reserve)
@@ -686,49 +842,58 @@ export function game(cfg, end, renderer) {
     const breathe =
       motion * (0.0028 * Math.sin(time * 2.1) + 0.00085 * Math.sin(time * 3.1))
     weapon.position.set(
-      rest * (pistol ? 0.074 : 0.099) -
+      rest * (pistol ? 0.033 : 0.086) -
         sx +
         bob * 0.026 * Math.sin(stride - 0.47) +
-        cycle * 0.038 -
+        cycle * (pistol ? 0.073 : 0.011) -
         tilt * 0.025,
       -0.003 -
-        rest * (pistol ? 0.101 : 0.11) -
+        rest * (pistol ? 0.044 : 0.091) -
         sy +
         bob * 0.017 * Math.cos(stride * 2 - 0.65) -
         low * 0.14 -
-        (-cycle * 0.113 - seat * 0.014) +
+        (-cycle * (pistol ? 0.124 : 0.102) - seat * 0.014) +
         breathe,
-      (pistol ? -0.399 : -0.412) -
-        rest * 0.046 +
+      (pistol ? -0.345 : -0.386) -
+        rest * 0.008 +
         bump * 0.34 +
         low * 0.064 +
-        cycle * (pistol ? 0.072 : 0.006),
+        cycle * (pistol ? -0.065 : -0.055),
     )
     weapon.rotation.set(
-      -0.078 * rest -
-        lagY * 0.35 +
+      0.037 * rest -
+        lagY * 0.225 +
         bump +
-        cycle * 0.25 +
+        cycle * 0.158 +
         seat * 0.062 -
         low * 0.51,
-      0.16 * rest - lagX * 0.39 + low * 0.56 + tilt * 0.61,
-      -0.071 * rest -
+      (pistol ? 0.032 : 0.081) * rest -
+        lagX * 0.265 +
+        low * 0.56 +
+        tilt * (pistol ? 0.87 : 0.47),
+      -0.138 * rest -
         0.26 * lean -
         lagX * 0.52 +
-        -cycle * 0.67 +
+        -cycle * (pistol ? 0.85 : 0.56) +
         twist +
         low * 0.43 +
         bob * 0.055 * Math.sin(stride),
       'YXZ',
     )
+    // Point the model at the same distant target used by the shot ray.
+    const blend = rest * (1 - cycle) * (1 - low)
+    const ax = (lagX * 0.104 + 0.17 * twist) * eye.aspect * 1.274
+    const ay = (lagY * 0.125 + 0.26 * bump + breathe) * 1.274
+    weapon.rotation.y += blend * (-ax + 0.013)
+    weapon.rotation.x += blend * (ay - 0.009)
     weapon.updateMatrixWorld()
     eye.updateMatrixWorld()
     const dot = weapon
       .localToWorld(new V(0, 0, pistol ? -0.163 : -0.044))
       .project(eye)
     reticle.set(
-      0.5 + 0.5 * dot.x * aim + rest * (0.008 - sx),
-      0.5 + 0.5 * dot.y * aim + rest * (-0.029 - sy),
+      0.5 + 0.5 * dot.x * aim + rest * (lagX * 0.104 + 0.17 * twist),
+      0.5 + 0.5 * dot.y * aim + rest * (lagY * 0.125 + 0.26 * bump + breathe),
     )
     if (
       (trigger || queued > 0) &&
@@ -743,10 +908,12 @@ export function game(cfg, end, renderer) {
       shoot()
     gun.animate(t, since, flash > 0, !ammo)
     gun.flash.material.rotation = Math.random() * 6
+    camera.getWorldDirection(scratch)
     burst.position
-      .copy(camera.position)
-      .addScaledVector(camera.getWorldDirection(scratch), 0.57)
-    burst.intensity = flash > 0 ? ((pistol ? 14 : 23) * flash) / 0.038 : 0
+      .copy(gun.flash.getWorldPosition(new V()))
+      .applyQuaternion(camera.quaternion)
+      .add(camera.position)
+    burst.intensity = flash > 0 ? ((pistol ? 6 : 12) * flash) / 0.038 : 0
     lamp.position.copy(camera.position)
     lamp.target.position.copy(camera.position).add(scratch)
     lamp.intensity = torch ? 210 : 0
@@ -754,23 +921,30 @@ export function game(cfg, end, renderer) {
     damage = Math.max(0, damage - dt * 1.45)
     $('damage').style.opacity =
       hp <= 0 ? 1 : Math.min(1, damage + (100 - hp) * 0.003)
-    $('hud').classList.toggle('status', keys.has('Tab'))
+    $('hud').classList.toggle(
+      'status',
+      keys.has('Tab') || (zombie && (time < 3 || intermission > 0)),
+    )
     $('time').textContent = pad(time / 60) + ':' + pad(time % 60)
     $('ammo').textContent = pad(ammo) + ' / ' + reserve
-    $('count').textContent = 'ЦЕЛИ  ' + points + ' / 5'
+    $('count').textContent = zombie
+      ? 'ВОЛНА ' + wave + '/3  ·  ' + points + '/15'
+      : 'ЦЕЛИ  ' + points + ' / 5'
     $('info').textContent = ending
       ? hp <= 0
         ? 'СИГНАЛ ПОТЕРЯН'
-        : points === 5
+        : points === total
           ? 'СЕКТОР ЧИСТ'
           : 'НЕТ ПАТРОНОВ'
-      : reload
-        ? 'ПЕРЕЗАРЯДКА'
-        : !ammo
-          ? reserve
-            ? '[R] ПЕРЕЗАРЯДКА'
-            : 'НЕТ ПАТРОНОВ'
-          : ''
+      : intermission
+        ? 'ВОЛНА ' + (wave + 1) + ' · ' + Math.ceil(intermission)
+        : reload
+          ? 'ПЕРЕЗАРЯДКА'
+          : !ammo
+            ? reserve
+              ? '[R] ПЕРЕЗАРЯДКА'
+              : 'НЕТ ПАТРОНОВ'
+            : ''
     if (hp <= 0) {
       camera.rotation.z += 0.68 - ending
       camera.position.y *= ending / 0.68
@@ -781,7 +955,7 @@ export function game(cfg, end, renderer) {
       else ending = 1
     }
     if (ending && (ending -= dt) <= 0)
-      end(points === 5, points, $('time').textContent)
+      end(points === total, points, $('time').textContent)
   }
   return {
     canvas,

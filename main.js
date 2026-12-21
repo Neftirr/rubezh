@@ -1,3 +1,4 @@
+import { detail } from './world.js'
 import * as T from './assets/three.module.min.js'
 import { loadModels } from './models.js'
 let renderer, ready
@@ -6,6 +7,9 @@ import { audio, noise } from './audio.js'
 const $ = (id) => document.getElementById(id)
 const cfg = {
   hall: true,
+  woods: false,
+  hd: false,
+  snow: 100,
   sens: 85,
   motion: 75,
   vol: 45,
@@ -30,17 +34,26 @@ function save() {
     .setAttribute('href', cfg.vol ? '#audio' : '#mute')
 }
 save()
+detail(cfg.hd)
 function level() {
   $('level').setAttribute('aria-pressed', String(cfg.hall))
-  $('yard').setAttribute('aria-pressed', String(!cfg.hall))
-  $('place').textContent = cfg.hall
-    ? '56° 19′ N   44° 00′ E'
-    : '56° 22′ N   43° 57′ E'
+  $('yard').setAttribute('aria-pressed', String(!cfg.hall && !cfg.woods))
+  $('forest').setAttribute('aria-pressed', String(cfg.woods))
+  document.querySelector('.objective').innerHTML = cfg.woods
+    ? 'Зомби <b> / </b> Выжить 3 волны'
+    : 'Зачистка <b> / </b> 5 противников'
+  $('place').textContent = cfg.woods
+    ? '58° 04′ N   45° 12′ E'
+    : cfg.hall
+      ? '56° 19′ N   44° 00′ E'
+      : '56° 22′ N   43° 57′ E'
 }
 level()
-for (const id of ['level', 'yard'])
+for (const id of ['level', 'yard', 'forest'])
   $(id).onclick = () => {
-    if (state === 'pause' || (id === 'level') === cfg.hall) return
+    if (state === 'pause' || $(id).getAttribute('aria-pressed') === 'true')
+      return
+    cfg.woods = id === 'forest'
     cfg.hall = id === 'level'
     save()
     level()
@@ -57,6 +70,7 @@ for (const name of Object.keys(cfg)) {
   el.oninput = () => {
     cfg[name] = el.type === 'checkbox' ? el.checked : +el.value
     if (el.type === 'range') el.previousElementSibling.value = el.value + '%'
+    if (name === 'hd') detail(cfg.hd)
     if (name === 'vol') audio(cfg.vol, cfg.hall)
     save()
   }
@@ -79,7 +93,10 @@ $('controls').onclick = () => panel(true)
 $('settings').onclick = () => panel(false)
 $('close').onclick = $('back').onclick = () => $('panel').close()
 function menu(next, title) {
-  $('yard').disabled = $('level').disabled = next === 'pause'
+  $('forest').disabled =
+    $('yard').disabled =
+    $('level').disabled =
+      next === 'pause'
   state = next
   cancelAnimationFrame(frameId)
   $('loading').hidden = true
@@ -117,21 +134,27 @@ $('start').onclick = async () => {
     if (first) {
       $('loading').hidden = false
       $('start').disabled = true
-      $('yard').disabled = $('level').disabled = true
+      $('forest').disabled = $('yard').disabled = $('level').disabled = true
       renderer ??= new T.WebGLRenderer({ powerPreference: 'high-performance' })
       document.body.prepend(renderer.domElement)
       capture()
       ready ??= loadModels(renderer)
       await ready
       $('start').disabled = false
-      $('yard').disabled = $('level').disabled = false
+      $('forest').disabled = $('yard').disabled = $('level').disabled = false
     }
     sim ??= game(
       cfg,
       (win, n, t) =>
         menu(
           'end',
-          (win ? 'ВЫПОЛНЕНО' : 'ПОРАЖЕНИЕ') + ' / ' + n + ' ИЗ 5 / ' + t,
+          (win ? 'ВЫПОЛНЕНО' : 'ПОРАЖЕНИЕ') +
+            ' / ' +
+            n +
+            ' ИЗ ' +
+            (cfg.woods ? 15 : 5) +
+            ' / ' +
+            t,
         ),
       renderer,
     )

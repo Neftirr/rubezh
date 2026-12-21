@@ -15,9 +15,10 @@ function crater(kind) {
       c.beginPath()
       radii.forEach((v, i) => {
         const a = (2 * Math.PI * i) / radii.length
-        const chip = !metal && r > 50
-          ? 1 + 0.33 * Math.cos(a - fracture) + 0.13 * Math.sin(3 * a)
-          : 1
+        const chip =
+          !metal && r > 50
+            ? 1 + 0.33 * Math.cos(a - fracture) + 0.13 * Math.sin(3 * a)
+            : 1
         c.lineTo(
           Math.cos(a) * r * v * chip * (wood ? 0.64 : 1),
           Math.sin(a) * r * v * chip + y,
@@ -67,7 +68,7 @@ export function surfaces(scene) {
   const meshes = []
   scene.updateMatrixWorld(true)
   scene.traverse((o) => {
-    if (o.isMesh && !o.material.transparent) meshes.push(o)
+    if (o.isMesh && !o.userData.decor && !o.material.transparent) meshes.push(o)
   })
   const cast = new T.Raycaster(),
     flat = new T.PlaneGeometry(1, 1)
