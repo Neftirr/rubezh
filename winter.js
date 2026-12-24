@@ -1,5 +1,5 @@
 import { windfall } from './windfall.js'
-import {tracks} from './tracks.js'
+import { tracks } from './tracks.js'
 import { valley, ruinX, elevation, trenchX } from './valley.js'
 import { fieldworks } from './earthworks.js'
 import { conifers } from './canopy.js'
@@ -14,12 +14,13 @@ export function winter({
   rand,
   glow,
   cfg,
-  frost,indoors,
+  frost,
+  indoors,
 }) {
-  const layer=cfg.village?'snow_03':'snow_02'
+  const layer = cfg.village ? 'snow_03' : 'snow_02'
   const snow = tex(layer),
     relief = tex(layer, true)
-  const prints=inside?null:tracks(cfg.touch)
+  const prints = inside ? null : tracks(cfg.touch)
   const base = road.onBeforeCompile
   const amount = { value: 1 }
   road.onBeforeCompile = (s) => {
@@ -29,9 +30,11 @@ export function winter({
       relief: { value: relief },
       amount,
     })
-    if(prints)s.uniforms.boots={value:prints.texture}
-    if(cfg.village)s.uniforms.powderMap={value:tex('snow_02')}
-    s.fragmentShader = (cfg.village?'uniform sampler2D powderMap;\n':'')+(prints?'uniform sampler2D boots;\n':'')+
+    if (prints) s.uniforms.boots = { value: prints.texture }
+    if (cfg.village) s.uniforms.powderMap = { value: tex('snow_02') }
+    s.fragmentShader =
+      (cfg.village ? 'uniform sampler2D powderMap;\n' : '') +
+      (prints ? 'uniform sampler2D boots;\n' : '') +
       'uniform sampler2D snow,relief; uniform float amount;\n' +
       s.fragmentShader
         .replace(
@@ -53,19 +56,27 @@ export function winter({
    float trail=1.-smoothstep(.07,.26,abs(path-.74+crust.r*.4));
    patchy-=trail*.79;
    float cover=amount*smoothstep(-.45,.46,patchy*.44+3.1*n+1.4*roughIce+smoothstep(.2,3.,path)*.56+${inside ? '-1.14' : forest ? '-1.24' : cfg.village ? '.16' : '-.72'});
-   ${cfg.village?`
+   ${
+     cfg.village
+       ? `
     vec3 powderColor=texture2D(powderMap,stSnow*1.63).rgb;
     float compressed=1.-smoothstep(.17,2.14,path);
     ice=mix(powderColor*(.79+.26*crust.g+.29*lumps.g),ice,.19+.39*compressed);
     cover=amount*mix(.96,cover/max(.001,amount),.43+.51*compressed);
-   `:''}
-   ${prints?`
+   `
+       : ''
+   }
+   ${
+     prints
+       ? `
    vec2 trackUv=.5+vec2(w.x,-w.y)/vec2(32.,44.);
    float wear=texture2D(boots,trackUv).r;
    cover*=1.-wear*.29;
-   `:''}
+   `
+       : ''
+   }
    diffuseColor.rgb=mix(diffuseColor.rgb,ice*vec3(.69,.78,.9),cover);
-   ${prints?'diffuseColor.rgb*=1.-wear*(.19+.23*cover);':''}
+   ${prints ? 'diffuseColor.rgb*=1.-wear*(.19+.23*cover);' : ''}
    `,
         )
         .replace(
@@ -74,18 +85,21 @@ export function winter({
    #include <normal_fragment_maps>
    vec3 snowN=texture2D(relief,stSnow).xyz*2.-1.;
    snowN.xy+=.32*crust.xy+.19*fine.xy+.32*lumps.xy;
-   ${cfg.village?'snowN.xy*=.47;':''}
+   ${cfg.village ? 'snowN.xy*=.47;' : ''}
    normal=normalize(mix(normal,tbn*snowN,cover));
-   ${prints?`
+   ${
+     prints
+       ? `
     vec2 toe=1./vec2(textureSize(boots,0));
     vec2 depression=vec2(texture2D(boots,trackUv+vec2(toe.x,0.)).r-texture2D(boots,trackUv-vec2(toe.x,0.)).r,
                        texture2D(boots,trackUv+vec2(0.,toe.y)).r-texture2D(boots,trackUv-vec2(0.,toe.y)).r);
     normal=normalize(normal+tbn*vec3(depression.x,-depression.y,0.)*.47);
     roughnessFactor=mix(roughnessFactor,.41,wear*.52);
-   `:''}
+   `
+       : ''
+   }
    `,
         )
-
   }
   if (forest) {
     const glowLight = new T.Sprite(
@@ -115,9 +129,9 @@ export function winter({
       map: glow,
       transparent: true,
       depthWrite: false,
-      color: cfg.village?0x788ead:0xe9f3ff,
+      color: cfg.village ? 0x788ead : 0xe9f3ff,
       size: inside ? 0.055 : 0.085,
-      opacity: inside ? 0.46 : cfg.village?.59:0.87,
+      opacity: inside ? 0.46 : cfg.village ? 0.59 : 0.87,
     }),
   )
   scene.add(rain)
@@ -140,7 +154,8 @@ export function winter({
   const banks = scene.children.filter((m) => m.userData.drift)
   let t = 0
   return {
-    prints,rain,
+    prints,
+    rain,
     weather(dt) {
       amount.value = (cfg.snow ?? 100) / 100
       frost.value = amount.value * (inside ? 0.025 : forest ? 0.12 : 0.54)
@@ -163,14 +178,14 @@ export function winter({
         p.position.x += dt * gust * (1.9 + (i % 3))
         if (p.position.x > 21) p.position.x -= 42
         p.position.y = 0.12 + 0.09 * Math.sin(phase)
-        p.visible=!cfg.village||!indoors(p.position.x,p.position.z,1.8)
+        p.visible = !cfg.village || !indoors(p.position.x, p.position.z, 1.8)
         p.material.opacity =
           amount.value *
           gust *
-          (forest ? 0.26 : cfg.village?.12:0.59) *
+          (forest ? 0.26 : cfg.village ? 0.12 : 0.59) *
           (0.064 + 0.052 * Math.sin(phase))
       })
-      for (let i = 1; i < g.drawRange.count*3; i += 3) {
+      for (let i = 1; i < g.drawRange.count * 3; i += 3) {
         pts[i - 1] +=
           dt *
           (gust * (0.43 + 0.06 * (i % 9)) +
@@ -178,7 +193,12 @@ export function winter({
           (inside ? 0.24 : 1)
         if (pts[i - 1] > 20) pts[i - 1] -= 40
         pts[i] -= dt * (0.53 + (i % 17) * 0.055)
-        if(cfg.village&&pts[i]<4.88&&indoors(pts[i-1],pts[i+1],.22))pts[i]=11.9
+        if (
+          cfg.village &&
+          pts[i] < 4.88 &&
+          indoors(pts[i - 1], pts[i + 1], 0.22)
+        )
+          pts[i] = 11.9
         else if (pts[i] < 0) pts[i] += inside ? 5 : 12
       }
       g.attributes.position.needsUpdate = true
@@ -497,14 +517,14 @@ export function grove({
       ),
     )
   }
-  const broken=windfall(scene,surface,compact)
+  const broken = windfall(scene, surface, compact)
   const crowns = conifers(scene)
   function tree(x, z, near) {
     // Leave the opening and the path from the trench clear.
     if (near && z > 6 && z < 14 && x > 4 && x < 8.4) x = 12.8 + (x - 6) * 0.6
     let r = 0.061 + rand() * 0.124,
       h = rand() < 0.13 ? 1 + rand() * 4 : 14 + rand() * 17
-    r*=near?1.13:1.13+.47*Math.sin(z*12+x*9)**4
+    r *= near ? 1.13 : 1.13 + 0.47 * Math.sin(z * 12 + x * 9) ** 4
     const g = new T.CylinderGeometry(
       r * 0.39,
       r,
@@ -514,19 +534,24 @@ export function grove({
     )
     const p = g.attributes.position,
       uv = g.attributes.uv
-    const lean = (rand() - 0.5) * h * (near?.126:.185)
-    const leanZ = Math.sin(z*21.57+x*3.1)*h*(near?.021:.045)
+    const lean = (rand() - 0.5) * h * (near ? 0.126 : 0.185)
+    const leanZ = Math.sin(z * 21.57 + x * 3.1) * h * (near ? 0.021 : 0.045)
     for (let i = 0; i < p.count; i++) {
-      const u=T.MathUtils.clamp(p.getY(i)/h+.5,0,1)
+      const u = T.MathUtils.clamp(p.getY(i) / h + 0.5, 0, 1)
       const radius =
         1 +
         0.65 * Math.exp(-u * 32) +
         0.078 * Math.sin(uv.getX(i) * Math.PI * 10 + u * 3)
       p.setX(i, p.getX(i) * radius + u * lean + 0.06 * Math.sin(u * 11))
-      p.setZ(i, p.getZ(i) * radius + u*leanZ+0.044 * Math.sin(u * 13))
-      if(h<6&&u>.87){
-        const angle=Math.atan2(p.getZ(i)-u*leanZ,p.getX(i)-u*lean)
-        p.setY(i,p.getY(i)+.51*Math.sin(7*angle+x)**6-.15*Math.sin(4*angle+z))
+      p.setZ(i, p.getZ(i) * radius + u * leanZ + 0.044 * Math.sin(u * 13))
+      if (h < 6 && u > 0.87) {
+        const angle = Math.atan2(p.getZ(i) - u * leanZ, p.getX(i) - u * lean)
+        p.setY(
+          i,
+          p.getY(i) +
+            0.51 * Math.sin(7 * angle + x) ** 6 -
+            0.15 * Math.sin(4 * angle + z),
+        )
       }
       uv.setY(i, (u * h) / 2.5)
     }
@@ -534,9 +559,9 @@ export function grove({
     if (Math.sin(x * 11 + z) > 0.92 && Math.abs(z) > 19)
       crowns.add(x, z, h, lean, near)
     bake(g, bark, x, elevation(x, z) + h / 2 - 0.14, z, 0)
-    if (near){
-      barrier(x,z,r*1.65,r*1.65,h)
-      broken.standing(x,z,r,h,lean,leanZ)
+    if (near) {
+      barrier(x, z, r * 1.65, r * 1.65, h)
+      broken.standing(x, z, r, h, lean, leanZ)
     }
     for (let i = 0; i < (near ? 23 : 9); i++) {
       const t = 0.082 + 0.91 * rand(),
@@ -545,10 +570,10 @@ export function grove({
       const dx = Math.cos(a) * l,
         dz = Math.sin(a) * l,
         dy = l * (rand() - 0.45),
-        xx=x+lean*t+.06*Math.sin(t*11),
-        zz=z+leanZ*t+.044*Math.sin(t*13),
-        y=elevation(x,z)+h*t-.14
-      rod(xx,y,zz,dx,dy,dz,.017+l*.015)
+        xx = x + lean * t + 0.06 * Math.sin(t * 11),
+        zz = z + leanZ * t + 0.044 * Math.sin(t * 13),
+        y = elevation(x, z) + h * t - 0.14
+      rod(xx, y, zz, dx, dy, dz, 0.017 + l * 0.015)
       if (l > 0.8)
         rod(
           xx + dx * 0.6,

@@ -1,0 +1,403 @@
+#coop,
+#copyLink,
+#join,
+#cancelLoad {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.72em;
+  background: #0a1018a8;
+  border: 1px solid #dfeefa61;
+  padding: 0 1.24em;
+  color: #f2f6fc;
+}
+#coop {
+  font:
+    510 clamp(15px, 1.15vw, 19px) Oswald,
+    sans-serif;
+  height: clamp(46px, 6.6vh, 80px);
+  text-transform: uppercase;
+  letter-spacing: 0.068em;
+}
+#coop:is(:hover, :focus-visible),
+#copyLink:hover,
+#join:hover,
+#cancelLoad:hover {
+  background: #e4ecfc20;
+  border-color: #e4ecfdda;
+}
+#coop svg {
+  width: 1.55em;
+  height: 1.55em;
+}
+#home nav {
+  gap: clamp(11px, 1.2vw, 24px);
+}
+main:not([data-state='home']) #coop {
+  display: none;
+}
+#lobby {
+  width: min(485px, 94vw);
+  padding: clamp(22px, 3vw, 40px);
+}
+#lobby h2 {
+  margin: 0.45em 0 0.58em;
+}
+#lobby input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  background: #02050957;
+  border: 1px solid #ccdcef4d;
+  cursor: text;
+  color: #fff;
+  font: 16px var(--mono);
+  padding: 0.75em;
+}
+#lobby .primary {
+  height: 49px;
+  min-height: 44px;
+  width: 100%;
+  font-size: 17px;
+}
+#lobby .primary svg {
+  height: 1em;
+}
+#enterRoom {
+  border-top: 1px solid #d5e0ee26;
+  margin-top: 24px;
+  padding-top: 22px;
+}
+#lobby .notice {
+  font-size: 13px;
+  margin: 17px 0 0;
+  color: #a6b0bd;
+}
+.entry {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+#join {
+  font-size: 15px;
+  min-width: 88px;
+}
+#roomClose {
+  position: absolute;
+  right: 10px;
+  top: 10px;
+  width: 44px;
+  height: 44px;
+  justify-content: center;
+  font-size: 30px;
+  color: #cad2df;
+}
+#roomNote {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  color: #edf2f7;
+  margin: 22px 0 0;
+  overflow-wrap: anywhere;
+}
+#roomNote:before,
+.slots i {
+  content: '';
+  flex: none;
+  width: 7px;
+  height: 7px;
+  background: #ffbc71;
+  border-radius: 50%;
+}
+#roomNote.error {
+  color: #ffa18a;
+}
+#roomNote.error:before {
+  background: var(--accent);
+}
+#cancelRoom {
+  margin: 11px 0 -7px;
+  padding: 12px 0;
+  color: #c5ceda;
+  font-size: 14px;
+}
+#cancelRoom:hover,
+#roomClose:hover {
+  color: #ff8266;
+}
+#qr {
+  width: min(37%, 143px);
+  flex-shrink: 0;
+  border: 4px solid white;
+  aspect-ratio: 1;
+  background: white;
+}
+#qr svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  stroke: none;
+  shape-rendering: crispEdges;
+}
+.sharing {
+  display: flex;
+  align-items: center;
+  gap: clamp(14px, 2vw, 25px);
+}
+.sharing > div {
+  flex: 1;
+  min-width: 0;
+}
+#qr {
+  padding: 0;
+  cursor: zoom-in;
+}
+.sharing:has(#qr[aria-expanded='true']) {
+  flex-direction: column;
+  align-items: stretch;
+}
+#lobby .sharing #qr[aria-expanded='true'] {
+  cursor: zoom-out;
+  align-self: center;
+  width: min(100%, 70dvh, 320px);
+}
+#lobby #qr[aria-expanded='true'] + div {
+  display: none;
+}
+#linkCode {
+  display: block;
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
+  font: 700 clamp(17px, 4.81vw, 25px) var(--mono);
+  margin: 0.5em 0 0.8em;
+  white-space: nowrap;
+  letter-spacing: 0.034em;
+}
+#copyLink {
+  min-height: 44px;
+  padding: 0 10px;
+  font-size: 14px;
+  text-align: left;
+  width: 100%;
+}
+#manualCopy {
+  margin-top: 8px;
+}
+.slots {
+  padding: 10px 0;
+  border-block: 1px solid #e6ecff2e;
+}
+.slots > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  padding: 8px 0;
+}
+.slots i {
+  background: #75dfbe;
+}
+#ready {
+  margin-top: 20px;
+}
+#cancelLoad {
+  position: absolute;
+  bottom: calc(2.4vh + var(--bottom));
+  min-height: 42px;
+  font-size: 14px;
+}
+#cancelLoad:not([hidden]) + #loadhint,
+#loading:has(#cancelLoad:not([hidden])) #loadhint {
+  bottom: calc(6vh + var(--bottom) + 47px);
+}
+#squad {
+  inset: 0;
+  pointer-events: none;
+  --friend: #86e2ec;
+}
+#teammate {
+  padding: 4px 8px;
+  background: #030d178f;
+  text-shadow: 0 1px 3px #020e15;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  position: absolute;
+  left: 5%;
+  top: 10%;
+  color: var(--friend);
+  white-space: pre;
+}
+#teammate svg {
+  width: 18px;
+  height: 18px;
+}
+#marker {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  transform: translate(-50%, -50%);
+  gap: 7px;
+  font-size: 12px;
+  color: var(--friend);
+}
+#marker i {
+  outline: 1px solid #142e3899;
+  width: 8px;
+  height: 8px;
+  transform: rotate(45deg);
+  background: var(--friend);
+  box-shadow: 0 1px 5px #000b;
+}
+#marker.downed {
+  --friend: #ff835f;
+}
+#marker.downed i {
+  width: 16px;
+  height: 16px;
+  transform: none;
+  clip-path: polygon(
+    35% 0,
+    65% 0,
+    65% 35%,
+    100% 35%,
+    100% 65%,
+    65% 65%,
+    65% 100%,
+    35% 100%,
+    35% 65%,
+    0 65%,
+    0 35%,
+    35% 35%
+  );
+}
+#assist {
+  position: absolute;
+  bottom: 22%;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  line-height: 1.5;
+  font-size: 14px;
+  text-shadow:
+    0 0 3px #000,
+    0 1px 6px #000;
+}
+#assist progress {
+  margin-top: 6px;
+  min-width: 168px;
+  background: #101b2cba;
+}
+.onpad #teammate {
+  left: 50%;
+  transform: translateX(-50%);
+  top: calc(var(--top) + 3.2vh);
+  font-size: 12px;
+}
+.onpad #assist {
+  max-width: 39vw;
+  font-size: 12px;
+  bottom: 37%;
+}
+.onpad #assist progress {
+  min-width: 0;
+}
+@media (max-height: 595px) {
+  #coop {
+    height: 39px;
+    font-size: 14px;
+  }
+  #lobby {
+    padding: 19px 24px;
+  }
+  #lobby h2 {
+    font-size: 25px;
+    margin: 0.29em 0 0.4em;
+  }
+  #enterRoom {
+    margin-top: 11px;
+    padding-top: 11px;
+  }
+  #lobby p {
+    font-size: 13px;
+    line-height: 1.36;
+    margin: 9px 0;
+  }
+  #lobby .notice {
+    font-size: 12px;
+    margin: 8px 0;
+  }
+  #lobby .primary {
+    height: 44px;
+  }
+  #cancelRoom {
+    margin-top: 0;
+  }
+  #lobby .sharing #qr {
+    width: 116px;
+  }
+}
+@media (pointer: coarse) {
+  #coop {
+    min-height: 44px;
+  }
+}
+@media (max-width: 550px) and (orientation: portrait) {
+  #home nav {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  #coop,
+  #start {
+    width: min(278px, 85vw);
+    height: 46px;
+  }
+  #squad #teammate {
+    top: calc(var(--top) + 11vh);
+  }
+  #assist {
+    width: 80vw;
+  }
+  .onpad #assist {
+    max-width: 72vw;
+  }
+}
+@media (max-height: 379px) and (orientation: landscape) {
+  #home {
+    top: 42%;
+  }
+  .atlas {
+    bottom: max(2.6vh, var(--bottom));
+  }
+  .selector {
+    margin-bottom: 4px;
+  }
+  .maps button {
+    height: 51px;
+  }
+  #home nav {
+    margin-top: 8px;
+  }
+  .eyebrow {
+    font-size: 10px;
+  }
+  header {
+    top: max(0px, var(--top));
+  }
+  .onpad #info {
+    top: 27%;
+  }
+}
+@media (max-width: 525px) and (orientation: landscape) {
+  #start {
+    width: 215px;
+    font-size: 13px;
+  }
+  #coop {
+    padding: 0 10px;
+  }
+}

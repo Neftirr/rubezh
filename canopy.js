@@ -253,17 +253,17 @@ export function conifers(scene) {
     pine: i > 4,
     far: i === 4 || i === 9,
   }))
-  function add(x, z, h, lean, near) {
-    if (h < 5) return
-    const pine = rand() < 0.48
+  function add(x, z, h, lean, near, y = 0) {
+    if (h < 5 && !near) return
+    const pine = h > 5 && rand() < 0.48
     const type = (pine ? 5 : 0) + (near ? int(4) : 4)
     const yaw = rand() * tau
-    const width = between(0.76, 1.26)
+    const width = between(0.76, 1.26) * Math.min(1, h / 6.54)
     const mat = new THREE.Matrix4()
       .makeRotationY(yaw)
       .scale(new THREE.Vector3(width, h / 14, width))
     mat.elements[4] = lean / 14
-    mat.setPosition(x, 0, z)
+    mat.setPosition(x, y, z)
     groups[type].items.push(mat)
   }
   function finish() {

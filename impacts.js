@@ -1,6 +1,6 @@
 import * as T from './assets/three.module.min.js'
 import { paint, glow } from './world.js'
-import { noise } from './audio.js'
+import { effect } from './audio.js'
 const V = T.Vector3,
   rand = Math.random
 // Different fractures for porous surfaces, wood grain and dented sheet metal.
@@ -220,13 +220,12 @@ export function surfaces(scene) {
         .addScaledVector(n, 1.35)
         .multiplyScalar(spark ? 3 : 0.27 + rand() * 0.45)
     }
-    noise(
-      metal ? 8100 : kind === 'wood' ? 920 : 3400,
-      0.14,
-      0.21,
-      0.03 + info.distance * 0.002,
+    effect(
+      metal ? 'steel' : kind === 'wood' ? 'splinter' : 'chip',
+      0.49,
+      point,
+      0.03 + info.distance / 343,
     )
-    if (metal) noise(4100, 0.35, 0.13, 0.066)
     return n
   }
   function update(dt) {

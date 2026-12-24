@@ -290,7 +290,7 @@ export function roots(scene) {
     const item = new T.Mesh(geom, source.material)
     item.position.set(x, 0, z)
     item.receiveShadow = true
-    item.userData.prop="roots"
+    item.userData.prop = 'roots'
     item.userData.decor = true
     scene.add(item)
   }

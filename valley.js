@@ -122,7 +122,7 @@ export function valley({ scene, bake, box, rand, surface, barrier }) {
   const chips = library.bark_debris_01.scene.children.filter((c) => c.isMesh)
   for (const piece of chips) {
     const o = new T.InstancedMesh(piece.geometry, piece.material, count)
-    o.userData.chips=true
+    o.userData.chips = true
     const dummy = new T.Object3D()
     for (let i = 0; i < count; i++) {
       let x = rand() * 29 - 14.5,

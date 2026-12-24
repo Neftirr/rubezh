@@ -372,7 +372,13 @@ function soleConstraint(skin, body) {
     skin.updateMatrixWorld(true)
   }
 }
-export function soldier(scene, index, zombie, ordinal = index, friendly=false) {
+export function soldier(
+  scene,
+  index,
+  zombie,
+  ordinal = index,
+  friendly = false,
+) {
   const body = new T.Group(),
     asset = library[zombie ? infected[index] : 'soldier'],
     skin = clone(asset.scene)
@@ -453,9 +459,9 @@ export function soldier(scene, index, zombie, ordinal = index, friendly=false) {
   const flash = halo(body, 0, 1.42, -0.9, 0.65)
   flash.visible = false
   const longGun = zombie ? new T.Group() : library['rifle-small'].scene.clone()
-  const rifle = friendly?new T.Group():longGun
-  let shortGun=null
-  if(friendly)rifle.add(longGun)
+  const rifle = friendly ? new T.Group() : longGun
+  let shortGun = null
+  if (friendly) rifle.add(longGun)
   if (zombie) {
     skin.rotation.y = Math.PI
     bone('Head').scale.multiply(new V(0.605, 0.714, 0.66))
@@ -546,7 +552,15 @@ export function soldier(scene, index, zombie, ordinal = index, friendly=false) {
   })
   function cap(m, x, y, z, w, h, d, limit = Math.PI) {
     const o = new T.Mesh(
-      new T.SphereGeometry(1, w<3?10:22, w<3?6:12, 0, Math.PI * 2, 0, limit),
+      new T.SphereGeometry(
+        1,
+        w < 3 ? 10 : 22,
+        w < 3 ? 6 : 12,
+        0,
+        Math.PI * 2,
+        0,
+        limit,
+      ),
       m,
     )
     o.position.set(x, y, z)
@@ -601,12 +615,12 @@ export function soldier(scene, index, zombie, ordinal = index, friendly=false) {
       o.material.color.multiplyScalar(0.26)
     }
   })
-  if(friendly){
-    shortGun=new T.Group()
-    shortGun.rotation.y=Math.PI
-    shortGun.position.set(0,.044,.032)
-    equipmentMesh(shortGun,true)
-    shortGun.visible=false
+  if (friendly) {
+    shortGun = new T.Group()
+    shortGun.rotation.y = Math.PI
+    shortGun.position.set(0, 0.044, 0.032)
+    equipmentMesh(shortGun, true)
+    shortGun.visible = false
     rifle.add(shortGun)
   }
   // Soft webbing and a sectioned pack in the local frame of the upper spine.
@@ -646,15 +660,23 @@ export function soldier(scene, index, zombie, ordinal = index, friendly=false) {
   aerial.rotation.z = -0.064
   pack.add(aerial)
   pad(panel, 15, 7, -17, 2.34, 5.23, 2.47)
-  if(friendly){
-    const patch=new T.MeshStandardMaterial({color:0x50c9e6,roughness:.65,emissive:0x0c3941,emissiveIntensity:.39})
+  if (friendly) {
+    const patch = new T.MeshStandardMaterial({
+      color: 0x50c9e6,
+      roughness: 0.65,
+      emissive: 0x0c3941,
+      emissiveIntensity: 0.39,
+    })
     webbing.color.set(0x405e69)
-    band.material=patch
-    pad(patch,0,9.24,-25.97,7.36,1.22,.6)
-    for(const side of ['Left','Right']){
-      const strip=new T.Mesh(new T.CylinderGeometry(5.62,5.48,4.2,22,1,true),patch)
-      strip.position.y=10.4
-      bone(side+'Arm').add(strip)
+    band.material = patch
+    pad(patch, 0, 9.24, -25.97, 7.36, 1.22, 0.6)
+    for (const side of ['Left', 'Right']) {
+      const strip = new T.Mesh(
+        new T.CylinderGeometry(5.62, 5.48, 4.2, 22, 1, true),
+        patch,
+      )
+      strip.position.y = 10.4
+      bone(side + 'Arm').add(strip)
     }
   }
   combineAttachment(helmet)
@@ -739,11 +761,21 @@ export function soldier(scene, index, zombie, ordinal = index, friendly=false) {
     mixer.setTime(Math.random())
     animate(0.016, 0, 0, false)
   }
-  function animate(dt, speed, duck, firing, strafe = 0, resting = 0, wind = 0, pitch=0, short=false) {
-    if(friendly){
-      longGun.visible=!short
-      shortGun.visible=short
-      pitch=T.MathUtils.clamp(pitch,-.68,.78)
+  function animate(
+    dt,
+    speed,
+    duck,
+    firing,
+    strafe = 0,
+    resting = 0,
+    wind = 0,
+    pitch = 0,
+    short = false,
+  ) {
+    if (friendly) {
+      longGun.visible = !short
+      shortGun.visible = short
+      pitch = T.MathUtils.clamp(pitch, -0.68, 0.78)
     }
     const moving = speed > 0.08
     run.weight = T.MathUtils.damp(run.weight, speed > 2 ? 0.96 : 0, 8, dt)
@@ -777,19 +809,26 @@ export function soldier(scene, index, zombie, ordinal = index, friendly=false) {
     rifle.position.set(
       0.105 + response.roll * 0.118,
       y + 0.028 - resting * 0.136 - response.dip * 0.119,
-      (short?-.469:-.302) + recover * 0.67,
+      (short ? -0.469 : -0.302) + recover * 0.67,
     )
-    rifle.position.y+=pitch*.196
-    rifle.rotation.x = recover - response.dip * 0.58 - resting * 0.44+pitch
+    rifle.position.y += pitch * 0.196
+    rifle.rotation.x = recover - response.dip * 0.58 - resting * 0.44 + pitch
     rifle.rotation.z = resting * 0.32 + response.roll * 0.61
     flash.position
       .copy(rifle.position)
-      .add(new V(0,short?.025:.058,short?.2:.58).applyQuaternion(rifle.quaternion))
+      .add(
+        new V(0, short ? 0.025 : 0.058, short ? 0.2 : 0.58).applyQuaternion(
+          rifle.quaternion,
+        ),
+      )
     for (let { s, upper, fore, hand, fingers } of arms) {
       // Analytic two-link arm IK with an outward pole for the elbow.
       const grip = (
-        short?new V(-s*.041,-.052,.007-s*.016):
-        s === 1 ? new V(-0.048, -0.054, -0.088) : new V(0.048, -0.021, 0.109)
+        short
+          ? new V(-s * 0.041, -0.052, 0.007 - s * 0.016)
+          : s === 1
+            ? new V(-0.048, -0.054, -0.088)
+            : new V(0.048, -0.021, 0.109)
       )
         .applyQuaternion(rifle.quaternion)
         .add(rifle.position)
@@ -811,8 +850,11 @@ export function soldier(scene, index, zombie, ordinal = index, friendly=false) {
       aimBone(upper, fore, body.localToWorld(elbow))
       aimBone(fore, hand, body.localToWorld(grip))
       const palm = (
-        short?new V(-s*.014,-.044,.074):
-        s === 1 ? new V(-0.016, -0.029, 0.004) : new V(0.008, 0.026, 0.197)
+        short
+          ? new V(-s * 0.014, -0.044, 0.074)
+          : s === 1
+            ? new V(-0.016, -0.029, 0.004)
+            : new V(0.008, 0.026, 0.197)
       )
         .applyQuaternion(rifle.quaternion)
         .add(rifle.position)

@@ -1,15 +1,20 @@
+import { footContacts } from './contact.js'
+import { teammate, replica, snapshot, validBots, vector } from './squad.js'
+import { navigation } from './navigation.js'
+import { prepareScenery } from './visibility.js'
+import { area } from './locations.js'
 import { surfaces } from './impacts.js'
 import * as T from './assets/three.module.min.js'
 import { rig } from './camera.js'
 import { soldier } from './actors.js'
-import { noise, bang, growl } from './audio.js'
+import { effect, bang, growl, hear, footstep, rustle } from './audio.js'
 const V = T.Vector3,
   clamp = T.MathUtils.clamp,
   damp = T.MathUtils.damp,
   $ = (id) => document.getElementById(id)
 const random = () => Math.random() - 0.5
 const pad = (x) => String(Math.floor(x)).padStart(2, '0')
-export function game(cfg, end, renderer) {
+export function game(cfg, end, renderer, link = null) {
   const {
     scene,
     camera,
@@ -20,9 +25,16 @@ export function game(cfg, end, renderer) {
     lamp,
     yard,
     size,
+    dispose,
     render,
     canvas,
   } = rig(cfg, renderer)
+  const stick = { x: 0, z: 0, sprint: false }
+  function walk(x, z, sprint) {
+    stick.x = x
+    stick.z = z
+    stick.sprint = sprint
+  }
   const keys = new Set(),
     velocity = new V(),
     player = new V(),
@@ -76,36 +88,65 @@ export function game(cfg, end, renderer) {
     trigger,
     focus,
     torch,
+    beam,
     ending
   const hits = surfaces(scene)
-  const zombie = !!cfg.woods,
-    total = zombie ? 15 : 5
+  yard.visibility = prepareScenery(scene, cfg.touch && !cfg.hd)
+  const { group, waves } = area(cfg),
+    zombie = waves > 1,
+    total = group * waves
   let wave = 1,
     intermission = 0
-  const bots = Array.from({ length: 5 }, (_, i) => soldier(scene, i, zombie))
-  const spawn = zombie
+  const bots = Array.from({ length: group }, (_, i) =>
+    soldier(scene, i % 5, zombie, i),
+  )
+  const guest = !!link && !link.host
+  const ally = link ? teammate(link, scene, yard, camera, underfoot, cfg) : null
+  const contacts = footContacts(
+    scene,
+    ally ? [...bots, ally.avatar] : bots,
+    yard.height,
+  )
+  const mirror = guest ? replica(bots, yard, underfoot, zombie) : null
+  let downFor = 0,
+    snapshotSeen = false,
+    remoteCooldown = 0,
+    localDry = false
+  const spawn = cfg.village
     ? [
-        [0, 5],
-        [9, 1],
-        [-9, -5],
-        [1, -10],
-        [8, -19],
+        [-1, 4],
+        [5, 1],
+        [-6, 11],
+        [9, 7],
+        [-8, -7],
+        [12, -13],
+        [-12, -18],
+        [0, -19],
+        [6, -7],
       ]
-    : cfg.hall
+    : zombie
       ? [
-          [0.2, 6],
-          [12, 4],
-          [-11, -6],
-          [0, -12],
-          [9, -19],
-        ]
-      : [
-          [-2, 5],
-          [11, 2],
-          [-12, -5],
+          [0, 5],
+          [9, 1],
+          [-9, -5],
           [1, -10],
           [8, -19],
         ]
+      : cfg.hall
+        ? [
+            [0.2, 6],
+            [12, 4],
+            [-11, -6],
+            [0, -12],
+            [9, -19],
+          ]
+        : [
+            [-2, 5],
+            [11, 2],
+            [-12, -5],
+            [1, -10],
+            [8, -19],
+          ]
   let kickV = 0,
     slideV = 0,
     twist = 0,
@@ -181,7 +222,7 @@ export function game(cfg, end, renderer) {
       const floor = yard.height(p.x, p.z) + 0.013
       if (p.y < floor) {
         if (f.v.y < -3 && f.obj.geometry === casing)
-          noise(7900, 0.094, 0.1, 0, 0.55)
+          effect('click', 0.08, p, 0, 1.64)
         p.y = floor
         f.v.y *= -0.42
         f.v.x *= 0.57
@@ -191,25 +232,32 @@ export function game(cfg, end, renderer) {
   }
   function clear() {
     keys.clear()
+    walk(0, 0, false)
+    queued = 0
     trigger = focus = lockedShot = false
   }
   const fallDuration = 2.28
   let fallSide = 1
   function loseSignal() {
     if (ending) return
-    ending = fallDuration
+    if (!ally || ally.hp <= 0) ending = fallDuration
+    downFor = 0.001
     fallSide = random() < 0 ? -1 : 1
     clear()
     velocity.setScalar(0)
-    noise(104, 0.9, 0.72)
-    noise(240, 0.46, 1.05, 0.68)
-    noise(1840, 0.15, 0.46, 0.7)
-    noise(3600, 0.16, 0.28, 1.79)
+    effect('cloth', 0.74, null, 0.042, 0.82)
+    effect('thud', 1.05, null, 0.68, 0.68)
+    effect('clack', 0.46, null, 0.7, 0.8)
+    effect('click', 0.28, null, 1.79)
   }
   function reset() {
     weapon.visible = true
     clear()
-    player.set(0, 0, 19)
+    player.set(link ? (guest ? 0.66 : -0.87) : 0, 0, guest ? 16.33 : 19)
+    player.y = yard.height(player.x, player.z)
+    ally?.reset()
+    downFor = remoteCooldown = 0
+    localDry = snapshotSeen = false
     velocity.setScalar(0)
     yaw =
       lagX =
@@ -234,9 +282,9 @@ export function game(cfg, end, renderer) {
     pitch = -0.033
     hp = 100
     ammo = 30
-    reserve = 150
+    reserve = cfg.village ? 180 : 150
     stock = [
-      [30, 150],
+      [30, reserve],
       [15, 60],
     ]
     pistol = false
@@ -244,7 +292,9 @@ export function game(cfg, end, renderer) {
     roll = low = 0
     lockedShot = false
     torch = false
+    beam = 180
     hits.clear()
+    yard.prints?.reset(cfg.village)
     kickV = slideV = twist = twistV = queued = 0
     since = 5
     swap = -1
@@ -264,9 +314,10 @@ export function game(cfg, end, renderer) {
         for (let z = -20; z <= 20; z++) {
           const cost = field[index(x, z)]
           if (
-            cost > 13 &&
+            cost > 44 &&
             cost < 999 &&
-            Math.hypot(x - player.x, z - player.z) > 11
+            Math.hypot(x - player.x, z - player.z) > 11 &&
+            (!ally || Math.hypot(x - ally.position.x, z - ally.position.z) > 9)
           )
             choices.push([x, z])
         }
@@ -293,8 +344,10 @@ export function game(cfg, end, renderer) {
       b.body.rotation.set(0, Math.PI, 0, 'YXZ')
       b.reset()
       Object.assign(b, {
-        life: zombie ? 155 + wave * 35 + (i === 4 ? 65 : 0) : 145,
-        heavy: zombie && i === 4,
+        impactDir: null,
+        attackAlly: false,
+        life: zombie ? 155 + wave * 35 + (i % 5 === 4 ? 65 : 0) : 145,
+        heavy: zombie && i % 5 === 4,
         rush: i % 2 === 1,
         wind: 0,
         dodge: 0,
@@ -323,16 +376,17 @@ export function game(cfg, end, renderer) {
       keys.delete(code)
       return
     }
-    if (ending || keys.has(code)) return
+    if (ending || hp <= 0 || keys.has(code)) return
     keys.add(code)
     if (
-      (code === 'Digit1' || code === 'Digit2') &&
+      (code === 'Digit1' || code === 'Digit2' || code === 'Swap') &&
       !reload &&
       !draw &&
       swap < 0
     ) {
-      const choice = code === 'Digit1' ? 0 : 1
+      const choice = code === 'Swap' ? +!pistol : code === 'Digit1' ? 0 : 1
       if (choice !== +pistol) {
+        rustle(0.4)
         swap = choice
         draw = 0.21
       }
@@ -345,15 +399,16 @@ export function game(cfg, end, renderer) {
       !draw
     ) {
       reload = charge()
-      noise(2800, 0.21, 0.25)
+      rustle(0.36)
+      effect('click', 0.24)
     }
     if (code === 'KeyF') {
       torch = !torch
-      noise(4500, 0.09, 0.13)
+      effect('latch', 0.163, null, 0, 1.96)
     }
   }
   function look(dx, dy) {
-    if (ending) return
+    if (ending || hp <= 0) return
     let s = cfg.sens * 0.000022 * (1 - aim * 0.46)
     yaw -= dx * s
     pitch = clamp(pitch - dy * s, -1.34, 1.34)
@@ -425,23 +480,6 @@ export function game(cfg, end, renderer) {
     dir
       .add(new V(random(), random(), random()).multiplyScalar(spread))
       .normalize()
-    const info = hits.trace(camera.position, dir)
-    let d = info?.distance ?? 85,
-      victim,
-      damageValue,
-      zone
-    ray.set(camera.position, dir)
-    for (const b of bots) {
-      if (b.life <= 0) continue
-      const result = b.intersect(ray, d)
-      if (result) {
-        victim = b
-        d = result.distance
-        damageValue = result.damage
-        zone = result.joint
-      }
-    }
-    const hit = ray.at(d, new V())
     eject(
       camera.localToWorld(
         weapon.localToWorld(
@@ -453,11 +491,47 @@ export function game(cfg, end, renderer) {
       ),
       true,
     )
+    if (link)
+      link.send(['shot', localPose(), camera.position.toArray(), dir.toArray()])
+    if (!guest) traceShot(camera.position, dir)
+    const control = 1 - 0.27 * aim - 0.1 * crouch
+    kickV += (pistol ? 1.05 : 0.68) * control
+    slideV += (pistol ? 6.8 : 3.47) * control
+    bump += (pistol ? 0.068 : 0.035) * control
+    twistV += (random() * 2 - 0.41) * control
+    drift += random() * 0.021
+  }
+  function traceShot(origin, dir) {
+    const info = hits.trace(origin, dir)
+    let d = info?.distance ?? 85,
+      victim,
+      damageValue,
+      zone
+    ray.set(origin, dir)
+    for (const b of bots) {
+      if (b.life <= 0) continue
+      const result = b.intersect(ray, d)
+      if (result) {
+        victim = b
+        d = result.distance
+        damageValue = result.damage
+        zone = result.joint
+      }
+    }
+    const hit = ray.at(d, new V())
     if (victim) {
       victim.life -= damageValue
       const local = victim.body.worldToLocal(hit.clone())
       const side = local.x < 0 ? -1 : 1
       victim.hit(zone, side)
+      link?.send([
+        'hit',
+        bots.indexOf(victim),
+        zone,
+        side,
+        hit.toArray(),
+        dir.toArray(),
+      ])
       victim.shy = 0.52
       victim.velocity.addScaledVector(
         new V(dir.x, 0, dir.z),
@@ -465,14 +539,14 @@ export function game(cfg, end, renderer) {
       )
       if (zone.includes('Leg')) victim.hobble = victim.heavy ? 0.81 : 1.46
       hits.dust(hit, dir, zombie)
-      if (zombie) growl(0.28, 0)
+      if (zombie) growl(0.45, hit)
       victim.stagger = victim.heavy ? 0.15 : zone.includes('Leg') ? 0.41 : 0.29
       victim.alert = 8
       victim.dodge = 1.35
       victim.side *= -1
       victim.wind = 0
       victim.wait = Math.max(0.21, victim.wait + 0.21)
-      noise(380, 0.14, 0.8, 0.046)
+      effect('thud', 0.84, hit, 0.046, 1.17)
       if (victim.life <= 0) {
         victim.collapse = victim.falling(
           yard.bounds,
@@ -482,9 +556,10 @@ export function game(cfg, end, renderer) {
         )
         points++
         if (points === total) ending = 1.64
-        else if (zombie && points % 5 === 0) intermission = 4
+        else if (zombie && points % group === 0) intermission = 4
       }
     } else if (info) {
+      link?.send(['impact', origin.toArray(), dir.toArray()])
       const normal = hits.impact(info, dir)
       for (let j = 0; j < 6; j++)
         eject(
@@ -496,24 +571,14 @@ export function game(cfg, end, renderer) {
           false,
         )
     }
-    const control = 1 - 0.27 * aim - 0.1 * crouch
-    kickV += (pistol ? 1.05 : 0.68) * control
-    slideV += (pistol ? 6.8 : 3.47) * control
-    bump += (pistol ? 0.068 : 0.035) * control
-    twistV += (random() * 2 - 0.41) * control
-    drift += random() * 0.021
     for (const b of bots) {
       if (b.life <= 0 || b === victim) continue
       const center = b.body.position.clone()
-      if (center.distanceTo(player) < 23) b.alert = 8
+      if (center.distanceTo(origin) < 23) b.alert = 8
       center.y += 1.3
       const closest = ray.closestPointToPoint(center, new V())
       const gap = closest.distanceTo(center)
-      if (
-        b.shy > 0 ||
-        gap > 1.17 ||
-        closest.distanceTo(camera.position) >= d - 0.04
-      )
+      if (b.shy > 0 || gap > 1.17 || closest.distanceTo(origin) >= d - 0.04)
         continue
       const side =
         Math.sign(
@@ -529,49 +594,87 @@ export function game(cfg, end, renderer) {
       }
     }
   }
-  // A shared breadth-first distance field guides patrols around containers.
-  const dirs = [
-      [0, 1],
-      [0, -1],
-      [1, 0],
-      [-1, 0],
-    ],
-    index = (x, z) => x + 16 + (z + 22) * 33
-  const tiles = new Int16Array(33 * 45).fill(-1),
-    field = tiles.slice()
-  for (let x = -15; x <= 15; x++)
-    for (let z = -21; z <= 21; z++) {
-      let p = new V(x, 0, z)
-      move(p, 0, 0, 0.37)
-      if (p.x === x && p.z === z) tiles[index(x, z)] = 999
+  function damagePlayer(other, amount) {
+    if (ending) return
+    if (other) {
+      if (!ally || ally.hp <= 0) return
+      ally.hp = Math.max(0, ally.hp - amount)
+      if (!ally.hp && hp <= 0) ending = fallDuration
+    } else if (hp > 0) {
+      hp = Math.max(0, hp - amount)
+      hurt()
     }
-  function paths() {
-    field.set(tiles)
-    let queue = [[Math.round(player.x), Math.round(player.z)]]
-    field[index(...queue[0])] = 0
-    for (let [x, z] of queue)
-      for (let [a, c] of dirs) {
-        let id = index(x + a, z + c)
-        if (field[id] === 999) {
-          field[id] = field[index(x, z)] + 1
-          queue.push([x + a, z + c])
-        }
-      }
   }
+  function hurt() {
+    damage = 1
+    drift += random() * (zombie ? 0.13 : 0.065)
+    effect('thud', 0.88, null, 0, zombie ? 0.81 : 0.95)
+    if (hp <= 0) loseSignal()
+  }
+  function recover() {
+    hp = 55
+    downFor = damage = 0
+    weapon.visible = true
+    draw = 0.43
+    reload = 0
+    if (!ammo && !reserve) {
+      reserve = pistol ? 15 : 30
+      localDry = false
+    }
+    clear()
+    effect('latch', 0.27)
+  }
+  function assist(dt) {
+    if (!ally || guest || ending) return
+    if (hp > 0 && ally.hp > 0) {
+      ally.aid = 0
+      return
+    }
+    const delta = ally.position.clone().sub(player)
+    const length = delta.length()
+    const near = length < 1.88 && Math.abs(delta.y) < 0.79
+    const clearPath =
+      near &&
+      wall(player.clone().add(new V(0, 0.63, 0)), delta.normalize()) >=
+        length - 0.06
+    ally.aid = clearPath ? Math.min(1, ally.aid + dt * 0.5) : 0
+    if (ally.aid >= 1) {
+      if (hp <= 0) recover()
+      else ally.hp = 55
+      ally.aid = 0
+    }
+  }
+  function reloadWave() {
+    const refill = cfg.village ? 75 : 45
+    reserve += pistol ? 15 : refill
+    stock[+!pistol][1] += pistol ? refill : 15
+    localDry = false
+    effect('clack', 0.39, null, 0, 0.81)
+  }
+  const dirs = [
+    [0, 1],
+    [0, -1],
+    [1, 0],
+    [-1, 0],
+  ]
+  const { paths, index, field, steer, open } = navigation(yard.bounds, player)
+  const allyNav = ally && !guest ? navigation(yard.bounds, ally.position) : null
   function enemies(dt) {
     if (intermission > 0 && !ending) {
       intermission = Math.max(0, intermission - dt)
       if (!intermission) {
         wave++
-        hp = Math.min(100, hp + 28)
-        reserve += pistol ? 15 : 45
-        stock[+!pistol][1] += pistol ? 45 : 15
+        if (hp <= 0) recover()
+        else hp = Math.min(100, hp + 28)
+        if (ally) ally.hp = ally.hp <= 0 ? 55 : Math.min(100, ally.hp + 28)
+        reloadWave()
         deploy()
-        noise(113, 0.79, 0.51)
       }
     }
-    if (Math.floor(time * 5) !== Math.floor((time - dt) * 5) || time <= dt)
+    if (Math.floor(time * 5) !== Math.floor((time - dt) * 5) || time <= dt) {
       paths()
+      allyNav?.paths()
+    }
     for (let b of bots) {
       let p = b.body.position
       b.flashTime -= dt
@@ -580,8 +683,33 @@ export function game(cfg, end, renderer) {
         b.collapse(dt)
         continue
       }
-      let eyePos = p.clone().setY(p.y + 1.39),
-        dir = camera.position.clone().sub(eyePos),
+      const eyePos = p.clone().setY(p.y + 1.39)
+      // Prefer visible players. Avoid swapping targets mid-swing or oscillating
+      // between two operators at the same distance.
+      if (ally) {
+        let other = b.attackAlly
+        if (ally.hp <= 0) other = false
+        else if (hp <= 0) other = true
+        else if (!b.wind) {
+          const cost = (pos, feet) => {
+            const delta = pos.clone().sub(eyePos)
+            const d = delta.length()
+            const obstructed =
+              wall(eyePos, delta.normalize()) < d ||
+              (zombie && !open(p, feet.x, feet.z))
+            return d + (obstructed ? 8 : 0)
+          }
+          other =
+            cost(ally.eye, ally.position) + (other ? -1.35 : 1.35) <
+            cost(camera.position, player)
+        }
+        if (other !== b.attackAlly) b.wind = 0
+        b.attackAlly = other
+      }
+      const otherPlayer = b.attackAlly
+      const feet = otherPlayer ? ally.position : player
+      const target = otherPlayer ? ally.eye : camera.position
+      let dir = target.clone().sub(eyePos),
         dist = dir.length()
       dir.normalize()
       let seen = dist < (zombie ? 55 : 32) && wall(eyePos, dir) > dist
@@ -589,13 +717,13 @@ export function game(cfg, end, renderer) {
       if (zombie) {
         b.voice -= dt
         if (b.voice < 0 && dist < 17) {
-          growl(
-            (1 - dist / 18) * 0.28,
-            dir.z * Math.sin(yaw) - dir.x * Math.cos(yaw),
-          )
+          growl(b.heavy ? 0.54 : 0.38, eyePos)
           b.voice = 3.6 + Math.random() * 5
         }
-        if (b.reroute && dist > 2) seen = false
+        if ((b.reroute && dist > 2) || !open(p, feet.x, feet.z)) {
+          seen = false
+          b.wind = 0
+        }
       }
       b.shy = Math.max(0, b.shy - dt)
       b.hobble = Math.max(0, b.hobble - dt)
@@ -616,17 +744,9 @@ export function game(cfg, end, renderer) {
       let dx = 0,
         dz = 0
       if (!seen && (zombie || b.alert > 0 || time > 16)) {
-        let x = Math.round(p.x),
-          z = Math.round(p.z),
-          best = 999
-        for (let [a, c] of dirs) {
-          let cost = field[index(x + a, z + c)]
-          if (cost >= 0 && cost < best) {
-            best = cost
-            dx = x + a - p.x
-            dz = z + c - p.z
-          }
-        }
+        const waypoint = otherPlayer ? allyNav.steer(p) : steer(p)
+        dx = waypoint.x - p.x
+        dz = waypoint.z - p.z
       } else if (seen) {
         let turn = Math.atan2(-dir.x, -dir.z) - b.body.rotation.y
         b.body.rotation.y += clamp(
@@ -642,11 +762,7 @@ export function game(cfg, end, renderer) {
           if (b.wind > 0) {
             b.wind = Math.max(0, b.wind - dt)
             if (!b.wind && dist < 1.96 && !ending) {
-              hp -= (b.heavy ? 25 : 16) + wave * 2
-              damage = 1
-              drift += random() * 0.13
-              noise(200, 0.32, 0.94)
-              if (hp <= 0) loseSignal()
+              damagePlayer(otherPlayer, (b.heavy ? 25 : 16) + wave * 2)
             }
           } else if (
             dist < 1.76 &&
@@ -657,7 +773,7 @@ export function game(cfg, end, renderer) {
           ) {
             b.wind = 0.44
             b.wait = 1.58
-            noise(130, 0.4, 0.58)
+            effect('cloth', 0.74, eyePos, 0, 1.71)
           }
         } else if (b.rearm || b.dodge > 0) {
           // Choose a reachable retreat that breaks line of sight.
@@ -665,9 +781,9 @@ export function game(cfg, end, renderer) {
           for (let [a, c] of dirs) {
             const q = p.clone()
             move(q, a * 2, c * 2, 0.34)
-            const away = q.distanceTo(player)
+            const away = q.distanceTo(feet)
             q.y = yard.height(q.x, q.z) + 1.2
-            const back = camera.position.clone().sub(q)
+            const back = target.clone().sub(q)
             const score =
               (wall(q, back.normalize()) < away - 0.4 ? 5 : 0) +
               away -
@@ -700,23 +816,22 @@ export function game(cfg, end, renderer) {
             b.rounds = 11
             b.rearm = 2.2
           }
+          link?.send(['enemy', bots.indexOf(b)])
           b.flashTime = 0.06
           b.flash.visible = true
-          let pan = dir.z * Math.sin(yaw) - dir.x * Math.cos(yaw)
-          bang(Math.min(0.64, 5 / dist), pan)
+          bang(0.93, 0, false, eyePos)
           if (
             Math.random() <
             clamp(
-              0.74 - dist * 0.023 - velocity.length() * 0.057 - crouch * 0.08,
+              0.74 -
+                dist * 0.023 -
+                (otherPlayer ? ally.speed : velocity.length()) * 0.057 -
+                (otherPlayer ? ally.crouch : crouch) * 0.08,
               0.1,
               0.76,
             )
           ) {
-            hp -= 27
-            damage = 1
-            noise(260, 0.31, 1)
-            drift += random() * 0.065
-            if (hp <= 0) loseSignal()
+            damagePlayer(otherPlayer, 27)
           } else {
             const miss = dir
               .clone()
@@ -773,7 +888,8 @@ export function game(cfg, end, renderer) {
         let old = p.clone()
         move(p, delta.x, delta.z, 0.32)
         if (
-          p.distanceTo(player) < 0.82 ||
+          (hp > 0 && p.distanceTo(player) < 0.82) ||
+          (ally?.hp > 0 && p.distanceTo(ally.position) < 0.82) ||
           bots.some(
             (o) =>
               o !== b && o.life > 0 && p.distanceTo(o.body.position) < 0.68,
@@ -799,11 +915,14 @@ export function game(cfg, end, renderer) {
         }
         const gait = Math.floor(b.walk / Math.PI)
         b.walk += old.distanceTo(p) * 5.35
-        if (gait !== Math.floor(b.walk / Math.PI) && dist < 13) {
-          const pan = dir.z * Math.sin(yaw) - dir.x * Math.cos(yaw)
-          const gain = (1 - dist / 13) * (seen ? 0.53 : 0.27)
-          noise(310, 0.22, gain, 0, pan)
-          noise(2230, 0.19, gain * 0.16, 0.02, pan)
+        if (
+          gait !== Math.floor(b.walk / Math.PI) &&
+          p.distanceTo(player) < 13
+        ) {
+          const terrain = underfoot(p)
+          footstep(terrain, b.heavy ? 1.31 : 0.87, p)
+          if (terrain === 'snow' || terrain === 'mud')
+            yard.prints?.print(p, b.velocity, gait % 2 ? 1 : -1, b.heavy)
         }
       }
       p.y = yard.height(p.x, p.z)
@@ -826,8 +945,180 @@ export function game(cfg, end, renderer) {
       )
     }
   }
+  function underfoot({ x, z }) {
+    const snow = (cfg.snow ?? 100) / 100
+    if (yard.surfaceAt) return yard.surfaceAt(x, z, snow)
+    if (cfg.hall) {
+      if (
+        Math.abs(x + 3.03) < 1 &&
+        Math.abs(z - 13) > 1.5 &&
+        Math.abs(z - 13) < 5.5
+      )
+        return 'metal'
+      if (Math.abs(z + 2) < 0.34 || Math.abs(z + 15) < 0.34) return 'metal'
+      return 'concrete'
+    }
+    if (cfg.woods) {
+      if (Math.abs(x - 10) < 0.61 && z > 11.26 && z < 21.22) return 'wood'
+      if (Math.abs(x - 6.7) < 3.54 && Math.abs(z) < 4.03) return 'concrete'
+      return 'mud'
+    }
+    if (Math.abs(x + 1.6) < 1 && Math.abs(z - 15.8) < 0.92) return 'wood'
+    if (snow > 0.5 && Math.abs(x - 1.5 * Math.sin(z * 0.5)) > 1.8) return 'snow'
+    return 'mud'
+  }
+  function localPose() {
+    return ally.pose(
+      player,
+      yaw,
+      pitch,
+      crouch,
+      velocity,
+      torch,
+      pistol,
+      reload,
+    )
+  }
+  function transmit(dt) {
+    if (!link?.playing || !ally.due(dt)) return
+    if (guest) link.send(['pose', localPose(), localDry], true)
+    else
+      link.send(
+        [
+          'state',
+          localPose(),
+          [time, wave, points, hp, ally.hp, ally.aid, intermission, ending],
+          snapshot(bots),
+        ],
+        true,
+      )
+  }
+  function fromHost(stats, rows) {
+    if (
+      !Array.isArray(stats) ||
+      stats.length !== 8 ||
+      !stats.every(Number.isFinite) ||
+      !validBots(rows, group)
+    )
+      return
+    const [clock, round, score, hostHealth, myHealth, help, wait, result] =
+      stats
+    if (
+      clock < 0 ||
+      clock > 86400 ||
+      !Number.isInteger(round) ||
+      round < 1 ||
+      round > waves ||
+      !Number.isInteger(score) ||
+      score < 0 ||
+      score > total ||
+      hostHealth < 0 ||
+      hostHealth > 100 ||
+      myHealth < 0 ||
+      myHealth > 100
+    )
+      return
+    time = clock
+    const changed = round !== wave
+    if (changed) {
+      wave = round
+      deploy()
+      reloadWave()
+    }
+    const before = hp
+    if (!hp && myHealth > 0) recover()
+    ally.hp = hostHealth
+    hp = myHealth
+    if (myHealth < before) hurt()
+    points = score
+    ally.aid = clamp(help, 0, 1)
+    intermission = clamp(wait, 0, 4)
+    ending = clamp(result, 0, fallDuration)
+    mirror.receive(rows, !snapshotSeen || changed)
+    snapshotSeen = true
+  }
+  if (link)
+    link.onPacket = (msg) => {
+      if (!link.playing) return
+      const [type, a, b, c] = msg
+      if (type === 'shot') {
+        const from = vector(b),
+          dir = vector(c)
+        if (
+          !from ||
+          !dir ||
+          Math.abs(dir.lengthSq() - 1) > 0.05 ||
+          ending ||
+          ally.hp <= 0
+        )
+          return
+        if (!ally.receive(a) || from.distanceTo(ally.eye) > 0.84) return
+        const now = performance.now()
+        // Permit two shots arriving in the same network burst, but limit
+        // the sustained rate. Damage, zone and occlusion are always recomputed.
+        if (remoteCooldown > now + 133) return
+        remoteCooldown = Math.max(now - 95, remoteCooldown) + (a[8] ? 140 : 87)
+        ally.reportShot(from, !!a[8])
+        if (!guest) traceShot(from, dir.normalize())
+        return
+      }
+      if (!guest) {
+        if (type === 'pose') {
+          ally.receive(a)
+          ally.dry = b === true
+        }
+        return
+      }
+      if (type === 'state') {
+        fromHost(b, c)
+        ally.receive(a)
+      } else if (type === 'enemy' && Number.isInteger(a)) mirror.shot(a)
+      else if (type === 'impact') {
+        const from = vector(a),
+          dir = vector(b)
+        if (!from || !dir || Math.abs(dir.lengthSq() - 1) > 0.05) return
+        const info = hits.trace(from, dir.normalize())
+        if (info) hits.impact(info, dir)
+      } else if (type === 'hit' && Number.isInteger(a) && bots[a]) {
+        const hit = vector(msg[4]),
+          dir = vector(msg[5])
+        if (
+          !hit ||
+          !dir ||
+          Math.abs(dir.lengthSq() - 1) > 0.05 ||
+          typeof b !== 'string' ||
+          b.length > 20 ||
+          Math.abs(c) !== 1
+        )
+          return
+        bots[a].impactDir = dir
+        bots[a].hit(b, c)
+        hits.dust(hit, dir, zombie)
+        if (zombie) growl(0.45, hit)
+        effect('thud', 0.84, hit, 0.046, 1.17)
+      } else if (
+        type === 'finish' &&
+        Number.isInteger(a) &&
+        a >= 0 &&
+        a <= total &&
+        Number.isFinite(b) &&
+        b >= 0 &&
+        b <= 86400
+      ) {
+        link.playing = false
+        end(a === total, a, pad(b / 60) + ':' + pad(b % 60))
+      }
+    }
   function update(dt) {
     time += dt
+    if (ally) {
+      if (hp <= 0) {
+        downFor += dt
+        walk(0, 0, false)
+        velocity.setScalar(0)
+      }
+      ally.update(dt, player)
+    }
     yard.weather(dt)
     particles(dt)
     hits.update(dt)
@@ -835,12 +1126,12 @@ export function game(cfg, end, renderer) {
     queued = Math.max(0, queued - dt)
     const held = (k) => +keys.has(k),
       motion = cfg.motion / 100
-    let x = held('KeyD') - held('KeyA'),
-      z = held('KeyS') - held('KeyW')
+    let x = held('KeyD') - held('KeyA') + stick.x,
+      z = held('KeyS') - held('KeyW') + stick.z
     crouch = damp(crouch, held('KeyC') || held('ControlLeft'), 12, dt)
     run = damp(
       run,
-      held('ShiftLeft') &&
+      (held('ShiftLeft') || stick.sprint) &&
         z < 0 &&
         !focus &&
         !trigger &&
@@ -860,7 +1151,7 @@ export function game(cfg, end, renderer) {
     lean = damp(lean, (held('KeyE') - held('KeyQ')) * (1 - run), 11, dt)
     let speed = (2.47 + run * 2.95) * (1 - 0.45 * crouch) * (1 - 0.46 * aim)
     let direction = new V(x, 0, z)
-      .normalize()
+      .clampLength(0, 1)
       .applyAxisAngle(new V(0, 1, 0), yaw)
     velocity.lerp(direction.multiplyScalar(speed), 1 - Math.exp(-dt * 12))
     let before = player.clone()
@@ -874,8 +1165,15 @@ export function game(cfg, end, renderer) {
     stride += travel * (4.38 - run * 0.87)
     if (Math.floor(stride / Math.PI) > step) {
       step++
-      noise(260 + random() * 60, 0.23, 0.74 + run * 0.45)
-      noise(3300, 0.17, 0.115, 0.014)
+      const terrain = underfoot(player)
+      footstep(
+        terrain,
+        (0.81 + run * 0.48) * (1 - crouch * 0.49),
+        null,
+        step % 2 ? 1 : -1,
+      )
+      if (terrain === 'snow' || terrain === 'mud')
+        yard.prints?.print(player, velocity, step % 2 ? 1 : -1)
     }
     const bob = motion * Math.min(1, travel / dt / 3) * (1 - 0.72 * aim)
     let side = 0.32 * lean + 0.049 * bob * Math.sin(stride)
@@ -914,26 +1212,28 @@ export function game(cfg, end, renderer) {
       roll + twist * 0.18,
       'YXZ',
     )
-    camera.fov = 78 - aim * 18 + run * 6
+    camera.fov = 78 - aim * 18 + run * 6 + Math.max(0, 1 - camera.aspect) * 42
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld()
+    hear(camera, yard, cfg, time, dt, run, hp)
+    if (Math.abs(lagX) + Math.abs(lagY) > 0.14) rustle(0.16)
     flash -= dt
     delay -= dt
     if (reload > 0) {
       let prev = reload
       reload = Math.max(0, reload - dt)
-      for (const [phase, hz, vol] of [
-        [0.205, 3400, 0.33],
-        [0.24, 1020, 0.39],
-        [0.44, 380, 0.21],
-        [0.7, 890, 0.58],
-        [0.72, 2750, 0.37],
-        [0.818, 4800, 0.36],
-        [0.87, 1750, 0.51],
+      for (const [phase, sound, vol, speed] of [
+        [0.205, 'click', 0.43, 1.32],
+        [0.29, 'cloth', 0.22, 1.68],
+        [0.44, 'latch', 0.27, 1.15],
+        [0.69, 'clack', 0.62, 1.24],
+        [0.704, 'thud', 0.28, 1.61],
+        [0.811, 'click', 0.41, 1.54],
+        [0.877, 'clack', 0.48, 1.52],
       ]) {
         const left = charge() * (1 - phase)
         if ((phase < 0.8 || !ammo) && prev > left && reload <= left)
-          noise(hz, 0.14, vol)
+          effect(sound, vol, null, 0, speed * (pistol ? 1.12 : 1))
       }
       if (!reload) {
         let n = Math.min((pistol ? 15 : 30) - ammo, reserve)
@@ -1056,23 +1356,30 @@ export function game(cfg, end, renderer) {
     burst.intensity = flash > 0 ? (pistol ? 11 : 20) * Math.exp(-since * 55) : 0
     lamp.position.copy(camera.position)
     lamp.target.position.copy(camera.position).add(scratch)
-    lamp.intensity = torch ? 210 : 0
-    enemies(dt)
+    // The light's finite hotspot and exposure response soften at close range.
+    const desiredPower = 14 + 196 * S(nearby, 0.32, 4.7)
+    beam = damp(beam, desiredPower, desiredPower < beam ? 18 : 7, dt)
+    lamp.intensity = torch ? beam : 0
+    if (guest) {
+      if (snapshotSeen) mirror.step(dt, player)
+    } else {
+      enemies(dt)
+      assist(dt)
+    }
+    transmit(dt)
+    if (ally) ally.hud(player, hp, keys.has('Tab'))
     damage = Math.max(0, damage - dt * 1.45)
     $('damage').style.opacity =
       hp <= 0 ? 0.19 : Math.min(1, damage + (100 - hp) * 0.003)
-    $('hud').classList.toggle(
-      'status',
-      keys.has('Tab') || (zombie && (time < 3 || intermission > 0)),
-    )
+    $('hud').classList.toggle('status', keys.has('Tab') && !ending)
     $('time').textContent = pad(time / 60) + ':' + pad(time % 60)
     $('ammo').textContent = pad(ammo) + ' / ' + reserve
     $('health').textContent = Math.max(0, hp) + ' HP'
     $('count').textContent = zombie
-      ? 'ВОЛНА ' + wave + '/3  ·  ' + points + '/15'
+      ? 'ВОЛНА ' + wave + '/' + waves + '  ·  ' + points + '/' + total
       : 'ЦЕЛИ  ' + points + ' / 5'
     $('info').textContent = ending
-      ? hp <= 0
+      ? hp <= 0 && points !== total
         ? 'СИГНАЛ ПОТЕРЯН'
         : points === total
           ? 'СЕКТОР ЧИСТ'
@@ -1080,13 +1387,27 @@ export function game(cfg, end, renderer) {
       : intermission
         ? 'ВОЛНА ' + (wave + 1) + ' · ' + Math.ceil(intermission)
         : reload
-          ? 'ПЕРЕЗАРЯДКА'
+          ? keys.has('Tab')
+            ? 'ПЕРЕЗАРЯДКА'
+            : ''
           : !ammo
             ? reserve
-              ? '[R] ПЕРЕЗАРЯДКА'
+              ? cfg.touch
+                ? 'ПЕРЕЗАРЯДКА'
+                : '[R] ПЕРЕЗАРЯДКА'
               : 'НЕТ ПАТРОНОВ'
             : ''
-    const lost = hp <= 0 ? fallDuration - ending : 0
+    const lost =
+      hp <= 0
+        ? ally
+          ? ending
+            ? Math.min(
+                fallDuration,
+                Math.max(Math.min(downFor, 1.06), fallDuration - ending),
+              )
+            : Math.min(downFor, 1.06)
+          : fallDuration - ending
+        : 0
     if (hp <= 0) {
       const fall = S(lost, 0.14, 0.72),
         bounce = Math.max(0, lost - 0.69)
@@ -1111,24 +1432,53 @@ export function game(cfg, end, renderer) {
       lamp.intensity *= 1 - S(lost, 0.38, 0.76)
       camera.updateMatrixWorld()
     }
+    contacts(camera)
     render(time, aim, reticle, lagX * motion, (lagY + bump) * motion, lost)
     if (!ammo && !reserve && !ending) {
       if (stock[+!pistol].some(Boolean)) equip(+!pistol)
+      else if (link) localDry = true
       else ending = 1
     }
-    if (ending && (ending -= dt) <= 0)
+    if (
+      link &&
+      !guest &&
+      !ending &&
+      (localDry || hp <= 0) &&
+      (ally.dry || ally.hp <= 0)
+    )
+      ending = 1
+    if (!guest && ending && (ending -= dt) <= 0) {
+      if (link) {
+        link.send(['finish', points, time])
+        link.playing = false
+      }
       end(points === total, points, $('time').textContent)
+    }
   }
   return {
     canvas,
     reset,
     update,
+    link,
     look,
     key,
     size,
+    dispose,
+    walk,
+    controls: () => ({
+      pistol,
+      ammo,
+      reserve,
+      torch,
+      empty: !ammo && !reload,
+      progress: reload ? 1 - reload / charge() : 0,
+      blocked: !!(draw || reload || !ammo || low >= 0.48),
+      busy: !!(draw || reload),
+      down: hp <= 0 || ending > 0,
+    }),
     clear,
     button: (n, on) => {
-      if (ending) return
+      if (ending || hp <= 0) return
       if (n === 0) {
         if (on && !reload && !draw) queued = 0.147
         trigger = on

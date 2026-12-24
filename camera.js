@@ -1,3 +1,5 @@
+import { adaptiveResolution, qualityFor } from './quality.js'
+import { optics, reflectiveMaterials } from './optics.js'
 import * as T from './assets/three.module.min.js'
 import { makeYard } from './world.js'
 import { equipment } from './actors.js'
@@ -36,7 +38,7 @@ function reflections(renderer, inside) {
     o.geometry.dispose()
     o.material.dispose()
   }
-  return probe.texture
+  return probe
 }
 export function rig(config, renderer) {
   const inside = config.hall
@@ -46,13 +48,13 @@ export function rig(config, renderer) {
   renderer.shadowMap.type = T.PCFSoftShadowMap
   const scene = new T.Scene(),
     camera = new T.PerspectiveCamera(76, 1, 0.04, 110)
-  const mirror = new T.WebGLRenderTarget(640, 360),
-    refCam = camera.clone()
-  const yard = makeYard(scene, mirror, inside, config)
+  const yard = makeYard(scene, inside, config)
+  reflectiveMaterials(scene)
   const arms = new T.Scene(),
     eye = new T.PerspectiveCamera(65, 1, 0.009, 3),
     weapon = new T.Group()
-  arms.environment = reflections(renderer, inside)
+  const probe = reflections(renderer, inside)
+  arms.environment = probe.texture
   arms.environmentIntensity = 1
   const key = new T.DirectionalLight(0xd7e9ff, 2.4)
   key.position.set(-1, 4, 1)
@@ -60,6 +62,10 @@ export function rig(config, renderer) {
   const rimLight = new T.DirectionalLight(0xffedce, 1.35)
   rimLight.position.set(1, 1.35, -1.7)
   arms.add(rimLight)
+  // The gloves live in eye space. Mirror the nearest real fixtures here so
+  // a fixed light slides across sleeves and metal when the player turns.
+  const spill = config.village ? [new T.PointLight(), new T.PointLight()] : []
+  if (spill.length) arms.add(...spill)
   const guns = equipment(weapon)
   key.castShadow = true
   Object.assign(key.shadow.camera, {
@@ -80,195 +86,73 @@ export function rig(config, renderer) {
   const burst = new T.PointLight(0xff9b54, 0, 4)
   const lamp = new T.SpotLight(0xfff6df, 0, 32, 0.39, 0.78, 1.3)
   scene.add(burst, lamp, lamp.target)
-  const screen = new T.WebGLRenderTarget(1, 1, { type: T.HalfFloatType })
-  if (!renderer.extensions.has('EXT_color_buffer_float'))
-    screen.texture.type = T.UnsignedByteType
-  screen.depthTexture = new T.DepthTexture(1, 1)
-  const quad = new T.Scene(),
-    ortho = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1)
-  // The world depth is still intact here. Evaluate contact occlusion before
-  // drawing the arms with their own near plane.
-  const ao = new T.WebGLRenderTarget(1, 1, { depthBuffer: false })
-  const occluders = new T.Scene()
-  const occlusionUniforms = {
-    depth: { value: screen.depthTexture },
-    viewScale: { value: new T.Vector2() },
+  const pipeline = optics(renderer, config, scene, camera, yard)
+  const adaptive = adaptiveResolution()
+  let scale = 1,
+    quality
+  const bounce = arms.children.find((o) => o.isHemisphereLight)
+  function shadowSize(light, px) {
+    if (light.shadow.mapSize.x === px) return
+    light.shadow.map?.dispose()
+    light.shadow.map = null
+    light.shadow.mapSize.set(px, px)
+    light.shadow.needsUpdate = true
   }
-  occluders.add(
-    new T.Mesh(
-      new T.PlaneGeometry(2, 2),
-      new T.ShaderMaterial({
-        uniforms: occlusionUniforms,
-        vertexShader:
-          'varying vec2 v;void main(){v=uv;gl_Position=vec4(position.xy,0.,1.);}',
-        fragmentShader: `
-    varying vec2 v;
-    uniform sampler2D depth;
-    uniform vec2 viewScale;
-    vec3 positionAt(vec2 uv){
-     float d=4.4/(110.-texture2D(depth,uv).r*109.96);
-     return vec3((uv-.5)*viewScale,-1.)*d;
-    }
-    void main(){
-     vec3 center=positionAt(v);
-     vec3 n=normalize(cross(dFdx(center),dFdy(center)));
-     float total=0.;
-     float angle=6.28*fract(52.982*fract(dot(vec2(.06711,.005837),gl_FragCoord.xy)));
-     for(int i=0;i<14;i++){
-      float k=float(i);
-      vec2 uv=v+vec2(cos(angle),sin(angle))*(.044+.0034*k*k)/(-center.z*viewScale);
-      vec3 delta=positionAt(uv)-center;
-      float d=max(.001,length(delta));
-      total+=max(dot(n,delta)/d-.088,0.)*(1.-smoothstep(.05,.81,d));
-      angle+=2.39996;
-     }
-     gl_FragColor=vec4(vec3(clamp(1.-total*.214,.28,1.)),1.);
-    }`,
-      }),
-    ),
-  )
-  const uniforms = {
-    contact: { value: ao.texture },
-    aoStep: { value: new T.Vector2() },
-    useAO: { value: 0 },
-    frame: { value: screen.texture },
-    depthView: { value: screen.depthTexture },
-    movement: { value: new T.Vector2() },
-    exposure: { value: 1 },
-    flare: { value: 0 },
-
-    scatter: { value: new T.Vector3() },
-    clock: { value: 0 },
-    lost: { value: 0 },
-    lens: { value: 1 },
-    aspect: { value: 1 },
-    dotEnabled: { value: 0 },
-    reticle: { value: new T.Vector2() },
-  }
-  quad.add(
-    new T.Mesh(
-      new T.PlaneGeometry(2, 2),
-      new T.ShaderMaterial({
-        uniforms,
-        vertexShader:
-          'varying vec2 v;void main(){v=uv;gl_Position=vec4(position.xy,0.,1.);}',
-        fragmentShader: `
-  varying vec2 v;
-  uniform sampler2D frame,depthView,contact;uniform vec2 aoStep;uniform float useAO;
-  uniform vec3 scatter;uniform float lost,clock,lens,aspect,dotEnabled;
-  uniform vec2 reticle,movement;uniform float exposure,flare;
-  float noise(vec2 p){return fract(52.982*fract(dot(vec2(.06711,.005837),p)));}
-  void main(){
-   vec2 p=v-.5;
-   vec2 optical=p*vec2(1.,.76);
-   float r=dot(optical,optical);
-   float edge=smoothstep(.047,.326,r);
-   vec2 q=.5+p*(1.+lens*(r*.54-.187));
-   float staticNoise=noise(vec2(floor(q.y*190.),floor(48.*clock)))-.5;
-   float glitch=exp(-19.*abs(lost-.71))+smoothstep(1.63,2.1,lost);
-   q.x+=glitch*.026*staticNoise;
-   vec2 shift=(q-.5)*(edge*.0063*lens+glitch*.021);
-   float z=texture2D(depthView,q).x;
-   float range=.027/(3.-z*2.991);
-   float defocus=1.-smoothstep(.085,.29,range);
-   vec2 blur=vec2(1./aspect,1.)*lens*(edge*edge*.0065+defocus*.0035+.00054+.012*glitch);
-   vec3 col=vec3(0.);
-   for(int i=0;i<7;i++){
-    float f=float(i);
-    vec2 sampleUV=q+blur*sqrt(f/7.)*vec2(sin(f*2.399),cos(f*2.399))+movement*lens*(f/6.-.5);
-    col.r+=texture2D(frame,sampleUV+shift).r;
-    col.g+=texture2D(frame,sampleUV).g;
-    col.b+=texture2D(frame,sampleUV-shift).b;
-   }
-   col*=vec3(1.,1.02,1.07)*exposure/7.;
-   if(useAO>.5 && z>.99999){
-    float visibility=texture2D(contact,q).r*2.;
-    visibility+=texture2D(contact,q+aoStep).r+texture2D(contact,q-aoStep).r;
-    visibility+=texture2D(contact,q+vec2(aoStep.x,-aoStep.y)).r+texture2D(contact,q+vec2(-aoStep.x,aoStep.y)).r;
-    col*=visibility/6.;
-   }
-   if(useAO>.5 && z<.99999){
-     // Soft contact between fingers, the sight and the receiver.
-     float shadow=0.;
-     for(int i=0;i<8;i++){
-       float phi=float(i)*2.39996;
-       vec2 tap=q+vec2(cos(phi)/aspect,sin(phi))*(.003+.00135*float(i));
-       float dz=range-.027/(3.-texture2D(depthView,tap).x*2.991);
-       shadow+=smoothstep(.002,.011,dz)*(1.-smoothstep(.026,.073,dz));
-     }
-     col*=1.-.058*shadow;
-   }
-   float bloom=0.;
-   for(int i=0;i<6;i++){
-    float a=float(i)*1.047;
-    vec2 at=q+vec2(cos(a)/aspect,sin(a))*.013;
-    bloom+=max(texture2D(frame,at).g-1.15,0.);
-   }
-   col+=lens*min(.25,bloom*.011);
-   col+=vec3(.143,.054,.014)*flare*(.21+exp(-6.*length(q-reticle)));
-   // A narrow range of near-sun samples softens bright openings through trees.
-   if(scatter.z>.001 && z>.99999){
-     vec2 travel=scatter.xy-q;
-     float inv=1.-smoothstep(.0,.68,length(travel*vec2(aspect,1.)));
-     float air=0.;
-     float jitter=noise(gl_FragCoord.xy);
-     for(int i=0;i<9;i++){
-       vec2 tap=q+travel*(float(i)+jitter)*.047;
-       air+=smoothstep(.68,2.6,texture2D(frame,tap).r);
-     }
-     col+=vec3(1.,.71,.43)*inv*inv*air*scatter.z*.019;
-   }
-   col=col*(2.51*col+.03)/(col*(2.43*col+.59)+.14);
-   float lum=dot(col,vec3(.21,.72,.07));
-   col=mix(vec3(lum),col,.78);
-   col*=mix(vec3(.81,.939,1.068),vec3(1.035,1.01,.966),smoothstep(.06,.68,lum));
-   col+=vec3(.0019,.0026,.0032);
-   vec3 rim=smoothstep(vec3(.282,.277,.272),vec3(.346,.341,.336),vec3(r));
-   col*=1.-lens*(.27*edge+.73*rim);
-   col=mix(col,vec3(lum)*vec3(.59,.67,.72),smoothstep(.17,1.04,lost));
-   col=(col+glitch*.12*staticNoise)*(1.-smoothstep(1.75,2.21,lost));
-   gl_FragColor=vec4(max(col,vec3(0.)),1.);
-   #include <colorspace_fragment>
-   gl_FragColor.rgb+=lens*(noise(gl_FragCoord.xy+fract(clock)*237.)-.5)*.042;
-   if(dotEnabled>.5 && length((q-reticle)*vec2(aspect,1.))<.0026)gl_FragColor.rgb=vec3(1.);
-  }`,
-      }),
-    ),
-  )
-
-  function size() {
+  function resize() {
     const ratio =
-      (Math.min(devicePixelRatio, 1920 / innerWidth, 1080 / innerHeight) *
-        config.quality) /
-      100
+      Math.min(
+        devicePixelRatio,
+        (quality.cap * 16) / 9 / Math.max(innerWidth, innerHeight),
+        quality.cap / Math.min(innerWidth, innerHeight),
+      ) *
+      (config.quality ?? 100) *
+      0.01 *
+      scale
+    pipeline.size(
+      Math.max(2, Math.round(innerWidth * ratio)),
+      Math.max(2, Math.round(innerHeight * ratio)),
+      quality,
+    )
+  }
+  function size() {
+    adaptive.reset()
+    scale = 1
+    quality = qualityFor(config)
+    shadowSize(
+      yard.sun,
+      Math.min(renderer.capabilities.maxTextureSize, quality.shadow),
+    )
+    shadowSize(key, quality.rank > 1 ? 1024 : 512)
+    key.castShadow = quality.rank > 0
+    shadowSize(lamp, quality.rank >= 3 ? 1024 : 512)
+    lamp.castShadow = quality.rank >= 2
+    lamp.shadow.normalBias = 0.018
+    lamp.shadow.bias = -0.0002
+    lamp.shadow.camera.near = 0.16
+    renderer.setPixelRatio(
+      Math.min(config.touch && quality.rank < 2 ? 1.15 : 1.5, devicePixelRatio),
+    )
     renderer.setSize(innerWidth, innerHeight, false)
-    screen.setSize(
-      Math.round(innerWidth * ratio),
-      Math.round(innerHeight * ratio),
-    )
-    ao.setSize(Math.ceil(screen.width * 0.58), Math.ceil(screen.height * 0.58))
-    uniforms.aoStep.value.set(1 / ao.width, 1 / ao.height)
-    mirror.setSize(
-      Math.ceil(screen.width * 0.45),
-      Math.ceil(screen.height * 0.45),
-    )
-    uniforms.aspect.value =
-      eye.aspect =
-      camera.aspect =
-        innerWidth / innerHeight
+    eye.aspect = camera.aspect = innerWidth / innerHeight
+    eye.fov = 65 + Math.max(0, 1 - camera.aspect) * 37
     eye.updateProjectionMatrix()
     camera.updateProjectionMatrix()
+    resize()
   }
   size()
   window.addEventListener('resize', size)
-  let adapted = 1,
-    last = 0
   function render(t, aim, reticle, dx, dy, lost = 0) {
-    uniforms.lost.value = lost
-    const dt = Math.max(0.001, t - last)
-    last = t
-    uniforms.movement.value.set(dx * 0.073, dy * 0.083)
+    const factor = adaptive.sample(performance.now(), !!config.dynamic)
+    if (scale !== factor) {
+      scale = factor
+      resize()
+    }
     const { x, z } = camera.position
+    yard.lighting?.(camera.position, t, quality.rank)
+    yard.visibility?.(camera, quality)
+    // The handheld light only needs a new depth map while it is on.
+    lamp.shadow.autoUpdate = false
+    lamp.shadow.needsUpdate = lamp.intensity > 0 || !lamp.shadow.map
     let day = inside ? 0 : 1
     if (inside) {
       for (const [u, v] of [
@@ -286,26 +170,6 @@ export function rig(config, renderer) {
         )
       }
     }
-    adapted = T.MathUtils.damp(
-      adapted,
-      inside ? 2.15 - day * 0.92 : config.woods ? 1.34 : 1.18,
-      3.8,
-      dt,
-    )
-    uniforms.exposure.value = adapted
-    uniforms.flare.value = Math.min(1, burst.intensity * 0.078)
-    const shaft = uniforms.scatter.value
-    shaft.z = 0
-    if (config.woods && config.quality >= 80) {
-      shaft.set(14, 11, -32).applyQuaternion(camera.quaternion.clone().invert())
-      const front = -shaft.z / 36
-      shaft.applyMatrix4(camera.projectionMatrix)
-      shaft.set(
-        shaft.x * 0.5 + 0.5,
-        shaft.y * 0.5 + 0.5,
-        T.MathUtils.smoothstep(front, 0.76, 0.98),
-      )
-    }
     key.intensity = inside ? 0.52 + day * 2.91 : config.woods ? 0.81 : 1.55
     arms.environmentIntensity = inside ? 0.34 + day * 0.47 : 0.55
     arms.environmentRotation.y = -camera.rotation.y
@@ -316,46 +180,61 @@ export function rig(config, renderer) {
     rimLight.intensity =
       (inside ? 1.3 + day * 2.17 : config.woods ? 2.36 : 1.63) +
       burst.intensity * 0.116
-    uniforms.clock.value = t
-    uniforms.lens.value = +config.lens
-    uniforms.dotEnabled.value = +(config.dot && aim < 0.7 && !lost)
-    uniforms.reticle.value.copy(reticle)
-    const { ground, rain, reflection } = yard
-    reflection.value = !inside && !config.woods && config.quality >= 70 ? 1 : 0
-    if (reflection.value) {
-      refCam.copy(camera)
-      refCam.position.y *= -1
-      refCam.rotation.set(
-        -camera.rotation.x,
-        camera.rotation.y,
-        -camera.rotation.z,
-        'YXZ',
-      )
-      ground.visible = rain.visible = false
-      renderer.setRenderTarget(mirror)
-      renderer.clear()
-      renderer.render(scene, refCam)
-      ground.visible = rain.visible = true
-      renderer.shadowMap.autoUpdate = false
+    if (config.village) {
+      const room = yard.roomIndex(x, z)
+      let n = 0
+      for (const src of yard.lanterns) {
+        if (src.room !== room) continue
+        const local = spill[n++]
+        local.position.copy(src.p).applyMatrix4(camera.matrixWorldInverse)
+        local.distance = src.range
+        local.color.set(src.color)
+        const flicker =
+          room < 0
+            ? 1
+            : 1 +
+              0.07 * Math.sin(8.92 * t + src.p.z) +
+              0.043 * Math.sin(17.2 * t + src.p.x)
+        local.intensity = src.power * 0.64 * flicker
+        if (n === spill.length) break
+      }
+      while (n < spill.length) spill[n++].intensity = 0
+      key.intensity = room < 0 ? 0.21 : 0.082
+      arms.environmentIntensity =
+        (room < 0 ? 0.105 : 0.043) + 0.00037 * lamp.intensity
+      rimLight.color.set(0xa6c8ff)
+      rimLight.intensity = (room < 0 ? 0.52 : 0.16) + burst.intensity * 0.116
+      bounce.intensity = room < 0 ? 0.17 : 0.09
     }
-    renderer.setRenderTarget(screen)
-    renderer.clear()
-    renderer.render(scene, camera)
-    renderer.shadowMap.autoUpdate = true
-    uniforms.useAO.value = +(config.quality >= 80)
-    if (uniforms.useAO.value) {
-      const h = 2 * Math.tan((camera.fov * Math.PI) / 360)
-      occlusionUniforms.viewScale.value.set(h * camera.aspect, h)
-      renderer.setRenderTarget(ao)
-      renderer.render(occluders, ortho)
-      renderer.setRenderTarget(screen)
-    }
-    renderer.clearDepth()
-    key.castShadow = config.quality >= 80
+    yard.prints?.update(renderer, t, (config.snow ?? 100) / 100)
+    pipeline.world(t)
     renderer.render(arms, eye)
-    renderer.setRenderTarget(null)
-    renderer.clear()
-    renderer.render(quad, ortho)
+    pipeline.develop(t, aim, reticle, dx, dy, lost, burst)
+  }
+  function dispose() {
+    window.removeEventListener('resize', size)
+    const resources = new Set()
+    for (const root of [scene, arms]) {
+      root.traverse((o) => {
+        if (o.geometry) resources.add(o.geometry)
+        if (o.isInstancedMesh) resources.add(o)
+        if (o.isSkinnedMesh) resources.add(o.skeleton)
+        if (o.isLight && o.shadow) resources.add(o.shadow)
+        if (!o.material) return
+        for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+          resources.add(m)
+          for (const value of Object.values(m))
+            if (value?.isTexture) resources.add(value)
+        }
+      })
+    }
+    for (const r of resources) r.dispose()
+    yard.prints?.dispose()
+    probe.dispose()
+    pipeline.dispose()
+    renderer.renderLists.dispose()
+    scene.clear()
+    arms.clear()
   }
   return {
     scene,
@@ -367,6 +246,7 @@ export function rig(config, renderer) {
     lamp,
     yard,
     size,
+    dispose,
     render,
     canvas: renderer.domElement,
   }

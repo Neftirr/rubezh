@@ -1,8 +1,14 @@
+import { handheld } from './touch.js'
 import * as T from './assets/three.module.min.js'
 import { GLTFLoader } from './assets/GLTFLoader.js'
 import { KTX2Loader } from './assets/KTX2Loader.js'
 import { MeshoptDecoder } from './assets/meshopt_decoder.module.js'
 export const library = {}
+let loadEpoch = 0
+export function releaseModels() {
+  loadEpoch++
+  for (const name of Object.keys(library)) delete library[name]
+}
 export const infected = [
   'ragged',
   'runner',
@@ -10,11 +16,26 @@ export const infected = [
   'rotten_suit',
   'brute',
 ]
-export async function loadModels(renderer, woods, hall, progress) {
+export async function loadModels(
+  renderer,
+  woods,
+  hall,
+  progress,
+  village = false,
+  pair = false,
+) {
   const basis = new KTX2Loader()
     .setTranscoderPath('assets/')
     .detectSupport(renderer)
-  const loader = new GLTFLoader()
+  const manager = new T.LoadingManager()
+  if (handheld)
+    manager.setURLModifier((url) => {
+      if (!url.includes('/textures/') || !url.endsWith('.jpg')) return url
+      return (
+        'assets/mobile/props/' + url.split('/').pop().slice(0, -4) + '.webp'
+      )
+    })
+  const loader = new GLTFLoader(manager)
     .setKTX2Loader(basis)
     .setMeshoptDecoder(MeshoptDecoder)
   const woodland = [
@@ -53,7 +74,28 @@ export async function loadModels(renderer, woods, hall, progress) {
     'concrete_road_barrier_02',
   ]
   const files = [...common]
-  if (woods !== false) files.push(...infected, ...woodland)
+  if (woods !== false)
+    files.push(
+      ...infected,
+      ...(village ? ['tree_stump_01', 'pine_roots'] : woodland),
+    )
+  if (village || woods === undefined)
+    files.push(
+      'painted_wooden_shelves',
+      'painted_wooden_table',
+      'wooden_bucket_02',
+      'dry_branches_medium_01',
+      'wooden_ladder_02',
+      ...(woods === true
+        ? [
+            'painted_wooden_chair_01',
+            'wooden_military_crate',
+            'barrel_stove',
+            'portable_generator',
+          ]
+        : []),
+    )
+  if (pair && woods === true) files.push('soldier', 'rifle-small')
   if (woods !== true) {
     files.push(...fighters)
     if (hall !== false) files.push(...indoor)
@@ -66,6 +108,8 @@ export async function loadModels(renderer, woods, hall, progress) {
     'rifle-small',
     ...infected,
   ])
+  const loaded = {}
+  const epoch = ++loadEpoch
   let done = 0
   try {
     await Promise.all(
@@ -76,16 +120,37 @@ export async function loadModels(renderer, woods, hall, progress) {
         gltf.scene.traverse((o) => {
           if (!o.isMesh) return
           o.castShadow = o.receiveShadow = true
+          // A thumb-sized gauge does not warrant a second opaque scene render.
+          // Keep the glazed reflection and allow the dial to show through.
+          if (o.material.transmission > 0 && name === 'portable_generator') {
+            o.material.transmission = 0
+            o.material.transparent = true
+            o.material.opacity = 0.29
+            o.material.depthWrite = false
+            o.material.roughness = 0.12
+            o.material.color.set(0xa6c0cd)
+            o.material.side = T.FrontSide
+            o.castShadow = false
+          }
+          // Thin cutouts share one opaque, alpha-tested draw per grass mesh.
+          if (name === 'grass_medium_01') {
+            o.material.transparent = false
+            o.material.depthWrite = true
+            o.material.alphaTest = 0.41
+            o.castShadow = !handheld
+            o.userData.decor = true
+          }
           if (name === 'painted_wooden_chair_01') {
             o.material.color.set(0x736c5c)
             o.material.roughness = 0.91
           }
           if (o.material.map) o.material.map.anisotropy = 4
         })
-        library[name] = gltf
+        loaded[name] = gltf
         progress?.(++done, files.length)
       }),
     )
+    if (epoch === loadEpoch) Object.assign(library, loaded)
   } finally {
     basis.dispose()
   }
@@ -93,12 +158,17 @@ export async function loadModels(renderer, woods, hall, progress) {
 export function prop(scene, name, x, y, z, w, h, d, angle = 0) {
   const model = library[name].scene.clone()
   model.traverse((o) => {
+    if (o.isMesh) o.userData.prop = name
     if (o.isMesh)
       o.userData.surface = [
         'wooden_military_crate',
         'painted_wooden_chair_01',
         'dead_tree_trunk_02',
         'tree_stump_01',
+        'painted_wooden_table',
+        'painted_wooden_shelves',
+        'wooden_ladder_02',
+        'wooden_bucket_02',
       ].includes(name)
         ? 'wood'
         : [

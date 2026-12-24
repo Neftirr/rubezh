@@ -186,6 +186,7 @@ export function railYard({
     m.position.set(x, 0, z)
     m.traverse((o) => {
       if (o.isMesh) {
+        o.userData.prop = 'fence'
         o.userData.surface = 'metal'
         if (o.material.name === 'modular_chainlink_fence_wire') {
           o.userData.decor = true
