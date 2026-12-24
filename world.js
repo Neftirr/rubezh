@@ -1,3 +1,5 @@
+import {handheld} from './touch.js'
+import { village, villageHeight, indoors } from './village.js'
 import { roots, industrialDetail } from './setpieces.js'
 import { hallHeight, railYard } from './foundry.js'
 import { floorHeight, elevation } from './valley.js'
@@ -6,15 +8,25 @@ import { hall } from './hall.js'
 import { prop } from './models.js'
 import * as T from './assets/three.module.min.js'
 const V = T.Vector3,
-  loader = new T.TextureLoader()
+  tracker=new T.LoadingManager(), loader = new T.TextureLoader(tracker)
+let loading=false
+const waiters=[]
+tracker.onStart=()=>{loading=true}
+tracker.onLoad=()=>{loading=false;for(const done of waiters.splice(0))done()}
+export function waitForTextures(){return loading?new Promise(resolve=>waiters.push(resolve)):Promise.resolve()}
 const textures = new Map()
 let high = false
+function mapPath(file){
+ if(file==='sky')return 'assets/sky.webp'
+ const dir=high?(file.endsWith('_arm')?'':'hd/'):handheld?'mobile/':''
+ return 'assets/'+dir+file+'.webp'
+}
 export function detail(value) {
   if (high === value) return
   high = value
   for (const [name, t] of textures) {
-    if (name === 'sky') continue
-    loader.load('assets/' + (value ? 'hd/' : '') + name + '.webp', (other) => {
+    if (name === 'sky' || (!handheld&&name.endsWith('_arm'))) continue
+    loader.load(mapPath(name), (other) => {
       if (value === high) {
         t.image = other.image
         t.needsUpdate = true
@@ -26,12 +38,12 @@ export function tex(name, normal = false) {
   const file = name + (normal ? '_n' : '')
   if (textures.has(file)) return textures.get(file)
   const t = loader.load(
-    'assets/' + (high && name !== 'sky' ? 'hd/' : '') + file + '.webp',
+    mapPath(file),
   )
   textures.set(file, t)
   t.wrapS = t.wrapT = T.RepeatWrapping
-  t.anisotropy = 8
-  if (!normal) t.colorSpace = T.SRGBColorSpace
+  t.anisotropy = handheld?4:8
+  if (!normal && !file.endsWith('_arm')) t.colorSpace = T.SRGBColorSpace
   return t
 }
 export function paint(draw, w = 256, h = w) {
@@ -72,8 +84,9 @@ export function halo(parent, x, y, z, size, color = 0xff8024) {
   parent.add(s)
   return s
 }
-export function makeYard(scene, mirror, inside, cfg) {
-  const forest = cfg.woods
+export function makeYard(scene, inside, cfg) {
+  const night=!!cfg.village, forest = cfg.woods&&!night
+  let district={}
   let seed = 812
   function rand() {
     seed = (seed * 16807) % 2147483647
@@ -105,17 +118,26 @@ export function makeYard(scene, mirror, inside, cfg) {
   sun.shadow.normalBias = 0.026
   sun.shadow.bias = -0.00015
   scene.add(sun)
-  const surface = (name, color, roughness = 0.85, metalness = 0) =>
-    new T.MeshStandardMaterial({
-      map: tex(name),
-      normalMap: tex(name, true),
-      color,
-      roughness,
-      metalness,
-    })
-  const concrete = surface('concrete_wall_004', 0xd1cdc0),
-    brick = surface('brick_wall_04', 0xa48e89),
-    rust = surface('rusty_metal_02', 0xa77b5e, 0.6, 0.35),
+  // Linear red occlusion, green roughness, blue metalness. The source
+  // color is sRGB. Pitted oxidation is largely dielectric.
+  const packed=new Set('snow_02 snow_03 old_wooden_floor_02 stacked_stone_wall jolcham_oak_bark_01 weathered_plank_siding rough_wood metal_plate_02 rusty_metal_02 corrugated_iron_02 damaged_plaster concrete_wall_004 concrete_floor_damaged_01 rough_plaster_brick_02 brick_wall_04 muddy_tracks brown_mud_leaves_01'.split(' '))
+  function surface(name,color,roughness=.85,metalness=0){
+    const material = new T.MeshStandardMaterial({map:tex(name),normalMap:tex(name,true),color,roughness,metalness})
+    if(packed.has(name)){
+      const arm=tex(name+'_arm')
+      material.aoMap=material.roughnessMap=arm
+      material.aoMapIntensity=name.startsWith('snow')?.28:.72
+      material.roughness=Math.min(1,roughness*1.22)
+      if(name==='metal_plate_02'||name==='corrugated_iron_02'){
+        material.metalnessMap=arm
+        material.metalness=.93
+      }
+    }
+    return material
+  }
+  const concrete = night?null:surface('concrete_wall_004', 0xd1cdc0),
+    brick = night?null:surface('brick_wall_04', 0xa48e89),
+    rust = night?null:surface('rusty_metal_02', 0xa77b5e, 0.6, 0.35),
     iron = surface('corrugated_iron_02', 0xb9c2c8, 0.58, 0.12)
   const red = surface('corrugated_iron_02', 0xff7048, 0.6, 0.16),
     blue = surface('corrugated_iron_02', 0x4884a6, 0.6, 0.16)
@@ -127,23 +149,25 @@ export function makeYard(scene, mirror, inside, cfg) {
     glass = solid(0x263645, 0.45, 0.17)
   const light = new T.MeshBasicMaterial({ color: 0xffe6af }),
     litWindow = new T.MeshBasicMaterial({ color: 0xc38c57 })
-  const road = forest
+  const road = night ? surface('muddy_tracks',0x948e83,.57) : forest
     ? surface('brown_mud_leaves_01', 0xb7ae9e, 0.64)
     : inside
       ? surface('concrete_floor_damaged_01', 0xd8d7ce, 0.86)
       : surface('muddy_tracks', 0xa4a3a1, 0.72)
-  const plane = new T.PlaneGeometry(96, 96, forest ? 384 : 1, forest ? 384 : 1)
-  if (forest) {
+  const compact=cfg.touch&&!cfg.hd
+  const grid=forest?(compact?246:384):night?(compact?152:288):1
+  const plane = new T.PlaneGeometry(96,96,grid,grid)
+  if (forest||night) {
     const p = plane.attributes.position
     for (let i = 0; i < p.count; i++)
-      p.setZ(i, elevation(p.getX(i), -p.getY(i)))
+      p.setZ(i, (night?villageHeight:elevation)(p.getX(i), -p.getY(i)))
     plane.computeVertexNormals()
   }
   const ground = new T.Mesh(plane, road)
   ground.rotation.x = -Math.PI / 2
   ground.receiveShadow = true
   scene.add(ground)
-  for (let m of [road.map, road.normalMap]) m.repeat.set(18, 18)
+  for (let m of [road.map, road.normalMap,road.roughnessMap]) m?.repeat.set(18, 18)
   if (forest)
     road.onBeforeCompile = (s) => {
       s.uniforms.loam = { value: tex('forest_ground_05') }
@@ -172,7 +196,7 @@ export function makeYard(scene, mirror, inside, cfg) {
           )
           .replace(
             '#include <roughnessmap_fragment>',
-            '#include <roughnessmap_fragment>\n roughnessFactor=mix(.89,.18,wetMud);',
+            '#include <roughnessmap_fragment>\n roughnessFactor=mix(.89,.18,wetMud*(1.-cover));',
           )
     }
   if (inside)
@@ -190,37 +214,32 @@ export function makeYard(scene, mirror, inside, cfg) {
       diffuseColor.rgb=mix(diffuseColor.rgb,pieces*.72,smoothstep(.15,.43,patchColor.g)*.55);
       diffuseColor.rgb*=mix(vec3(.38,.35,.32),vec3(1.13),dust);
     `,
-        )
+        ).replace('#include <roughnessmap_fragment>',`
+          #include <roughnessmap_fragment>
+          float moisture=(1.-cover)*(1.-smoothstep(.041,.149,patchColor.g));
+          roughnessFactor=mix(roughnessFactor,.157,moisture);
+          diffuseColor.rgb*=1.-.24*moisture;
+        `)
     }
-  // Reflect the yard through irregular shallow puddles on the asphalt.
-  const reflection = { value: 1 }
-  if (!inside && !forest)
+  // The greasy hollows are distinct from dry aggregate. The SSR pass
+  // reads the resulting material response, including the snow mask.
+  if (!inside && !forest && !night)
     road.onBeforeCompile = (s) => {
       s.uniforms.crushed = { value: tex('rubble') }
-      s.uniforms.reflected = { value: mirror.texture }
-      s.uniforms.wet = reflection
-      s.vertexShader =
-        'varying vec4 proj;\n' +
-        s.vertexShader.replace(
-          '#include <project_vertex>',
-          '#include <project_vertex>\nproj=gl_Position;',
-        )
-      s.fragmentShader =
-        'varying vec4 proj; uniform sampler2D reflected,crushed;uniform float wet;\n' +
-        s.fragmentShader.replace(
-          '#include <opaque_fragment>',
-          `
-   float scree=smoothstep(.13,.41,texture2D(map,vMapUv*.219).g);
-   outgoingLight*=mix(vec3(1.),.66+texture2D(crushed,vMapUv*2.67).rgb,scree*.72*(1.-cover));
-   vec2 st=proj.xy/proj.w*.5+.5;
-   vec2 bump=texture2D(normalMap,vMapUv).xy-.5;
-   float mask=texture2D(map,vMapUv*.41).r;
-   float puddle=1.-smoothstep(.032,.122,mask+.068*bump.g);
-   float rim=pow(1.-abs(dot(normalize(vViewPosition),normal)),3.);
-   vec3 refl=texture2D(reflected,vec2(st.x,1.-st.y)+bump*(.048-.041*puddle)).rgb;
-   outgoingLight=mix(outgoingLight,refl,wet*(.044+.45*rim+.26*puddle));
-   #include <opaque_fragment>`,
-        )
+      s.fragmentShader ='uniform sampler2D crushed;\n'+s.fragmentShader
+      .replace('#include <roughnessmap_fragment>',`
+        #include <roughnessmap_fragment>
+        float scree=smoothstep(.13,.41,texture2D(map,vMapUv*.219).g);
+        diffuseColor.rgb*=mix(vec3(1.),.66+texture2D(crushed,vMapUv*2.67).rgb,scree*.72*(1.-cover));
+        float mask=texture2D(map,vMapUv*.41).r;
+        float puddle=(1.-smoothstep(.032,.122,mask+.068*(texture2D(normalMap,vMapUv).g-.5)))*(1.-cover);
+        roughnessFactor=mix(roughnessFactor,.064,puddle);
+        diffuseColor.rgb*=1.-puddle*.38;
+      `)
+      .replace('#include <normal_fragment_maps>',`
+        #include <normal_fragment_maps>
+        normal=normalize(mix(normal,normalize(vNormal),.87*puddle));
+      `)
     }
   const bounds = [],
     batches = new Map()
@@ -348,9 +367,11 @@ export function makeYard(scene, mirror, inside, cfg) {
       scene.add(p)
     }
   }
-  if (forest)
+  if (night) district = village({scene,road,tex,rand,bake,box,bounds,surface,sun,fill,pipe,wire,halo,steel,rust,glow})
+  else if (forest)
     grove({
       scene,
+      compact,
       rand,
       bake,
       box,
@@ -612,7 +633,7 @@ export function makeYard(scene, mirror, inside, cfg) {
     }
   }
   if (forest) roots(scene)
-  else
+  else if(!night)
     industrialDetail({ scene, bake, surface, inside, box, pipe, rust, bounds })
   // Small wind drifts collect at the foot of obstacles, with eroded edges.
   const frost = { value: 0 }
@@ -638,7 +659,7 @@ export function makeYard(scene, mirror, inside, cfg) {
     bake(shape, bank, x, -0.021, z, 2.17)
   }
   for (const b of bounds) {
-    if (forest || inside) continue
+    if (forest || inside || night) continue
     const h = b.max.y,
       w = b.max.x - b.min.x,
       d = b.max.z - b.min.z
@@ -674,7 +695,7 @@ export function makeYard(scene, mirror, inside, cfg) {
       m.name === 'scrap'
     )
       mesh.userData.surface = 'metal'
-    if (m === brick || m === concrete || [red, blue, iron, steel].includes(m)) {
+    if (!night && (m === brick || m === concrete || [red, blue, iron, steel].includes(m))) {
       const steelwork = [red, blue, iron, steel].includes(m)
       m.customProgramCacheKey = () => 'winter-coat-' + steelwork
       m.onBeforeCompile = (shader) => {
@@ -711,6 +732,8 @@ export function makeYard(scene, mirror, inside, cfg) {
       mesh.userData.drift = true
       mesh.userData.decor = true
     }
+    if(m.name==='metal')mesh.userData.surface='metal'
+    if(m.name==='scatter')mesh.userData.decor=true
     if (m.name === 'wood') mesh.userData.surface = 'wood'
     mesh.castShadow = mesh.receiveShadow = true
     scene.add(mesh)
@@ -730,7 +753,7 @@ export function makeYard(scene, mirror, inside, cfg) {
     depthWrite: false,
   })
   for (let b of bounds) {
-    if (forest || (inside && b.max.x - b.min.x < 0.11)) continue
+    if (forest || night || (inside && b.max.x - b.min.x < 0.11)) continue
     const o = new T.Mesh(
       new T.PlaneGeometry(
         (b.max.x - b.min.x) * 1.24 + 0.55,
@@ -745,9 +768,9 @@ export function makeYard(scene, mirror, inside, cfg) {
   }
   return {
     bounds,
-    height: forest ? floorHeight : inside ? hallHeight : () => 0,
+    sun, height: night?villageHeight:forest ? floorHeight : inside ? hallHeight : () => 0,
     ground,
-    reflection,
-    ...winter({ scene, road, tex, inside, forest, rand, glow, cfg, frost }),
+
+    ...winter({ scene, road, tex, inside, forest, rand, glow, cfg, frost, indoors }), ...district,
   }
 }
