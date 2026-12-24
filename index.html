@@ -15,9 +15,9 @@
     crossorigin
   />
   <link rel="icon" href="data:," />
-  <link rel="stylesheet" href="style.css?v=100" />
-  <link rel="stylesheet" href="touch.css?v=100" />
-  <link rel="stylesheet" href="rooms.css?v=100" />
+  <link rel="stylesheet" href="style.css?v=101" />
+  <link rel="stylesheet" href="touch.css?v=101" />
+  <link rel="stylesheet" href="rooms.css?v=101" />
   <body>
     <svg style="position: absolute; width: 0; height: 0" aria-hidden="true">
       <defs>
@@ -205,7 +205,7 @@
         </div>
       </section>
       <footer>
-        <span class="version">РУБЕЖ &nbsp; / &nbsp; V.1.0.0</span>
+        <span class="version">РУБЕЖ &nbsp; / &nbsp; V.1.0.1</span>
         <div class="telemetry">
           <svg><use href="#clock" /></svg><span id="hour"></span
           ><svg><use href="#snowflake" /></svg><span id="temp"></span><b></b
@@ -230,11 +230,24 @@
       <h2 id="roomHeading">Играть вдвоём</h2>
       <div id="roomPick">
         <p id="roomMap"></p>
+        <div class="routes" role="group" aria-label="Способ подключения">
+          <label
+            ><input id="viaServer" name="route" type="radio" checked /><span
+              >Через сервер</span
+            ></label
+          >
+          <label
+            ><input id="direct" name="route" type="radio" /><span
+              >Напрямую</span
+            ></label
+          >
+        </div>
         <button id="host" class="primary">
           Создать комнату <svg><use href="#arrow" /></svg>
         </button>
         <form id="enterRoom">
-          <label for="roomCode">Есть приглашение?</label>
+          <label for="roomCode">Код или ссылка от ведущего</label>
+          <small id="joinRoute"></small>
           <div class="entry">
             <input
               id="roomCode"
@@ -247,8 +260,9 @@
           </div>
         </form>
         <p class="notice">
-          Подключайся только к знакомым. При прямой связи через WebRTC напарнику
-          может быть виден твой IP-адрес. Комнату соединяет PeerJS.
+          Через сервер Achex можно играть из разных сетей. Игровые данные
+          шифруются. При прямой связи через PeerJS напарнику может быть виден
+          твой IP-адрес.
         </p>
       </div>
       <div id="invite" hidden>
@@ -260,7 +274,8 @@
             aria-expanded="false"
           ></button>
           <div>
-            <label>Код комнаты</label><strong id="linkCode"></strong>
+            <label id="inviteType">Код комнаты</label
+            ><strong id="linkCode"></strong>
             <button id="copyLink">
               <svg><use href="#copy-icon" /></svg
               ><span>Скопировать ссылку</span>
@@ -388,41 +403,42 @@
     <script type="importmap">
       {
         "imports": {
-          "./actors.js": "./actors.js?v=100",
-          "./armory.js": "./armory.js?v=100",
-          "./audio.js": "./audio.js?v=100",
-          "./camera.js": "./camera.js?v=100",
-          "./canopy.js": "./canopy.js?v=100",
-          "./contact.js": "./contact.js?v=100",
-          "./cottages.js": "./cottages.js?v=100",
-          "./earthworks.js": "./earthworks.js?v=100",
-          "./fall.js": "./fall.js?v=100",
-          "./foley.js": "./foley.js?v=100",
-          "./foundry.js": "./foundry.js?v=100",
-          "./game.js": "./game.js?v=100",
-          "./gear.js": "./gear.js?v=100",
-          "./gloves.js": "./gloves.js?v=100",
-          "./hall.js": "./hall.js?v=100",
-          "./impacts.js": "./impacts.js?v=100",
-          "./locations.js": "./locations.js?v=100",
-          "./models.js": "./models.js?v=100",
-          "./navigation.js": "./navigation.js?v=100",
-          "./optics.js": "./optics.js?v=100",
-          "./quality.js": "./quality.js?v=100",
-          "./rooms.js": "./rooms.js?v=100",
-          "./setpieces.js": "./setpieces.js?v=100",
-          "./squad.js": "./squad.js?v=100",
-          "./touch.js": "./touch.js?v=100",
-          "./tracks.js": "./tracks.js?v=100",
-          "./valley.js": "./valley.js?v=100",
-          "./village.js": "./village.js?v=100",
-          "./visibility.js": "./visibility.js?v=100",
-          "./windfall.js": "./windfall.js?v=100",
-          "./winter.js": "./winter.js?v=100",
-          "./world.js": "./world.js?v=100"
+          "./actors.js": "./actors.js?v=101",
+          "./armory.js": "./armory.js?v=101",
+          "./audio.js": "./audio.js?v=101",
+          "./camera.js": "./camera.js?v=101",
+          "./canopy.js": "./canopy.js?v=101",
+          "./contact.js": "./contact.js?v=101",
+          "./cottages.js": "./cottages.js?v=101",
+          "./earthworks.js": "./earthworks.js?v=101",
+          "./fall.js": "./fall.js?v=101",
+          "./foley.js": "./foley.js?v=101",
+          "./foundry.js": "./foundry.js?v=101",
+          "./game.js": "./game.js?v=101",
+          "./gear.js": "./gear.js?v=101",
+          "./gloves.js": "./gloves.js?v=101",
+          "./hall.js": "./hall.js?v=101",
+          "./impacts.js": "./impacts.js?v=101",
+          "./locations.js": "./locations.js?v=101",
+          "./models.js": "./models.js?v=101",
+          "./navigation.js": "./navigation.js?v=101",
+          "./optics.js": "./optics.js?v=101",
+          "./quality.js": "./quality.js?v=101",
+          "./relay.js": "./relay.js?v=101",
+          "./rooms.js": "./rooms.js?v=101",
+          "./setpieces.js": "./setpieces.js?v=101",
+          "./squad.js": "./squad.js?v=101",
+          "./touch.js": "./touch.js?v=101",
+          "./tracks.js": "./tracks.js?v=101",
+          "./valley.js": "./valley.js?v=101",
+          "./village.js": "./village.js?v=101",
+          "./visibility.js": "./visibility.js?v=101",
+          "./windfall.js": "./windfall.js?v=101",
+          "./winter.js": "./winter.js?v=101",
+          "./world.js": "./world.js?v=101"
         }
       }
     </script>
-    <script type="module" src="main.js?v=100"></script>
+    <script type="module" src="main.js?v=101"></script>
   </body>
 </html>

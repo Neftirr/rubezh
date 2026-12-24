@@ -234,7 +234,7 @@ export function teammate(link, scene, yard, camera, underfoot, cfg) {
   function due(dt) {
     sent -= dt
     if (sent > 0) return false
-    sent = Math.max(0, sent + 0.05)
+    sent = Math.max(0, sent + (link.server ? 0.08 : 0.05))
     return true
   }
   return Object.assign(ally, {

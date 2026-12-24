@@ -401,3 +401,117 @@ main:not([data-state='home']) #coop {
     padding: 0 10px;
   }
 }
+
+.routes {
+  display: flex;
+  gap: 4px;
+  margin: 12px 0 8px;
+}
+.routes label {
+  flex: 1;
+  position: relative;
+  cursor: pointer;
+}
+#lobby .routes input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+.routes span {
+  display: block;
+  text-align: center;
+  padding: 12px 2px;
+  background: #d4e4ff0d;
+  border: 1px solid #dfeefa35;
+  font:
+    500 14px Oswald,
+    sans-serif;
+  letter-spacing: 0.045em;
+  text-transform: uppercase;
+}
+.routes input:checked + span {
+  border-color: #ff825f;
+  color: #ffd9c9;
+  background: #ff673b1a;
+}
+.routes input:focus-visible + span {
+  outline: 2px solid white;
+}
+#linkCode.long {
+  font-size: clamp(14px, 2.4vw, 17px);
+  letter-spacing: 0;
+}
+#joinRoute {
+  display: block;
+  color: #9eb4c9;
+  font-size: 12px;
+  margin: 4px 0;
+}
+#joinRoute:empty {
+  display: none;
+}
+@media (max-width: 480px) {
+  .sharing:has(.long) {
+    flex-direction: column;
+  }
+  #linkCode.long {
+    font-size: 16px;
+  }
+  .sharing:has(.long) > div {
+    text-align: center;
+    width: 100%;
+  }
+}
+@media (max-height: 470px) {
+  .routes {
+    margin: 6px 0;
+  }
+  .routes span {
+    padding: 7px 0;
+  }
+  #lobby #roomMap {
+    display: none;
+  }
+  #lobby .notice {
+    font-size: 11px;
+  }
+  #lobby #enterRoom {
+    margin-top: 7px;
+    padding-top: 7px;
+  }
+  #lobby {
+    padding-block: 13px;
+  }
+}
+
+#roomPick.invited :is(.routes, #host) {
+  display: none;
+}
+#roomPick.invited #enterRoom {
+  border: 0;
+  margin-top: 8px;
+  padding-top: 6px;
+}
+#roomPick.invited #join {
+  background: var(--accent);
+  border: 0;
+  color: #101419;
+  font:
+    600 16px Oswald,
+    sans-serif;
+  text-transform: uppercase;
+}
+#roomPick.invited #join:hover {
+  background: #ff7955;
+}
+@media (max-width: 480px) {
+  #roomPick.invited .entry {
+    flex-direction: column;
+  }
+  #roomPick.invited #join {
+    min-height: 44px;
+  }
+}

@@ -1,3 +1,4 @@
+import { serverRoom } from './relay.js'
 import { area, locations, mapId } from './locations.js'
 
 // Only the invite is in the fragment. No microphone, camera, names or
@@ -12,20 +13,25 @@ function token(length = 10) {
 function parseCode(value) {
   const text = value
     .trim()
-    .split('#join=')
+    .split(/#join=/i)
     .pop()
     .toUpperCase()
-    .replace(/[\s-]/g, '')
-  return /^[A-HJ-NP-Z2-9]{10}$/.test(text) ? text : ''
+    .replace(/[\s\u200b–—-]/g, '')
+  return [10, 16].includes(text.length) && /^[A-HJ-NP-Z2-9]+$/.test(text)
+    ? text
+    : ''
 }
 const urlFor = (id, code) => {
   const url = new URL(location.pathname, location.origin)
-  url.searchParams.set('v', '100')
+  url.searchParams.set('v', '101')
   url.searchParams.set('map', id)
   url.hash = 'join=' + code
   return url.href
 }
-const stamp = (code) => code.slice(0, 5) + '-' + code.slice(5)
+const stamp = (code) =>
+  code.length === 16
+    ? code.match(/.{4}/g).join('-')
+    : code.slice(0, 5) + '-' + code.slice(5)
 
 // The start and resume barrier is shared. Each side announces readiness
 // only after its textures, collisions and first rendered frame are complete.
@@ -37,6 +43,7 @@ function session(host, channel, events) {
     closed = false
   const link = {
     host,
+    server: !!channel.server,
     latency: 0,
     onPacket: null,
     playing: false,
@@ -120,6 +127,10 @@ export function rooms(cfg, hooks) {
     $('roomNote').hidden = !text
     $('roomNote').textContent = text
     $('roomNote').classList.toggle('error', error)
+    if (error)
+      requestAnimationFrame(() =>
+        $('roomNote').scrollIntoView({ block: 'nearest' }),
+      )
   }
   function view(name, text) {
     $('qr').setAttribute('aria-expanded', 'false')
@@ -133,6 +144,7 @@ export function rooms(cfg, hooks) {
           : name === 'pair'
             ? area(cfg).title
             : 'Подключение'
+    if (name === 'roomPick') $('roomPick').classList.remove('invited')
     $('roomMap').textContent =
       'Локация — ' +
       area(cfg).title +
@@ -143,8 +155,17 @@ export function rooms(cfg, hooks) {
   function show(code) {
     if (current) return
     $('roomCode').value = code ? stamp(code) : ''
-    view('roomPick', code ? 'Приглашение получено. Нажми «Войти».' : '')
-    lobby.showModal()
+    view('roomPick')
+    if (code) {
+      $('roomPick').classList.add('invited')
+      $('roomHeading').textContent = 'Войти в комнату'
+      $('roomMap').textContent =
+        'Приглашение на карту «' +
+        area(cfg).title +
+        '». Подключайся только к знакомым.'
+    }
+    if (!lobby.open) lobby.showModal()
+    updateJoin()
     if (code) $('join').focus({ preventScroll: true })
   }
   function leave() {
@@ -157,6 +178,7 @@ export function rooms(cfg, hooks) {
     if (!room) return
     clearTimeout(room.timer)
     room.link?.stop()
+    room.closeServer?.()
     room.peer?.destroy()
   }
   function fail(room, message) {
@@ -175,6 +197,10 @@ export function rooms(cfg, hooks) {
     invite = urlFor(room.id, room.code)
     $('copyLink').querySelector('span').textContent = 'Скопировать ссылку'
     $('linkCode').textContent = stamp(room.code)
+    $('linkCode').classList.toggle('long', room.server)
+    $('inviteType').textContent = room.server
+      ? 'Код · через сервер'
+      : 'Код · напрямую'
     view('invite', 'Ждём напарника')
     try {
       const { default: qrcode } = await import('./assets/qrcode.js')
@@ -207,7 +233,7 @@ export function rooms(cfg, hooks) {
     $('peerRole').textContent = room.host
       ? 'Напарник подключён'
       : 'Ведущий подключён'
-    view('pair')
+    view('pair', room.server ? 'Через сервер · Achex' : 'Напрямую · WebRTC')
   }
   function bind(room, channel) {
     if (current !== room || room.channel) {
@@ -218,24 +244,48 @@ export function rooms(cfg, hooks) {
       return
     }
     room.channel = channel
-    timeout(
-      room,
-      30000,
-      'Невозможно связать устройства. Проверь интернет или попробуй другую сеть.',
+    const resetDirect = (message) => {
+      if (current !== room || room.channel !== channel) return
+      if (room.link || !room.host) {
+        fail(room, message)
+        return
+      }
+      clearTimeout(room.timer)
+      room.channel = null
+      channel.close()
+      note(
+        'Прямая связь не удалась. Код по-прежнему действует. Для разных сетей выберите «Через сервер».',
+        true,
+      )
+    }
+    note(
+      room.host
+        ? 'Игрок найден. Устанавливаем прямую связь…'
+        : 'Устанавливаем прямую связь…',
+    )
+    clearTimeout(room.timer)
+    room.timer = setTimeout(
+      () =>
+        resetDirect(
+          'Прямая связь не удалась. Попросите ведущего создать комнату «Через сервер».',
+        ),
+      15000,
     )
     channel.on('error', () =>
-      fail(room, 'Ошибка соединения. Создайте комнату заново.'),
+      resetDirect('Прямая связь недоступна. Создайте комнату «Через сервер».'),
     )
     channel.on('close', () =>
-      fail(room, 'Напарник отключился. Можно создать новую комнату.'),
+      resetDirect('Напарник отключился. Можно создать новую комнату.'),
     )
     channel.on('open', () => {
-      if (room.host) channel.send(['invite', protocol, room.id])
+      if (current === room && room.channel === channel && room.host)
+        channel.send(['invite', protocol, room.id])
     })
     channel.on('data', (msg) => {
       if (
         current !== room ||
         room.link ||
+        room.channel !== channel ||
         !Array.isArray(msg) ||
         msg[1] !== protocol
       )
@@ -261,17 +311,24 @@ export function rooms(cfg, hooks) {
   }
   async function open(host) {
     if (current) return
-    const code = host ? token() : parseCode($('roomCode').value)
+    const code = host
+      ? token($('viaServer').checked ? 16 : 10)
+      : parseCode($('roomCode').value)
+    const server = code.length === 16
     if (!code) {
-      note('Вставь ссылку или код из 10 знаков.', true)
+      note('Вставь ссылку или код из 10 или 16 знаков.', true)
       $('roomCode').focus()
       return
     }
-    if (!window.RTCPeerConnection) {
-      note('В этом браузере нет поддержки WebRTC.', true)
+    if (!server && !window.RTCPeerConnection) {
+      note('WebRTC недоступен. Создайте комнату «Через сервер».', true)
       return
     }
-    const room = { code, host, id: mapId(cfg), started: false }
+    if (server && !window.crypto?.subtle) {
+      note('Открой игру по ссылке HTTPS в обычном браузере.', true)
+      return
+    }
+    const room = { code, host, server, id: mapId(cfg), started: false }
     current = room
     view('connect', host ? 'Создаём комнату…' : 'Ищем комнату…')
     timeout(
@@ -280,14 +337,44 @@ export function rooms(cfg, hooks) {
       'Сервис связи не ответил. Проверь интернет и повтори попытку.',
     )
     try {
+      if (server) {
+        await serverRoom(room, {
+          active: () => current === room,
+          invite: () => share(room),
+          wait: () => note('Сервер подключён. Ждём ведущего…'),
+          connected: (channel) => connected(room, channel),
+          error: (text) => fail(room, text),
+          map: (id) => {
+            if (typeof id !== 'string' || !Object.hasOwn(locations, id))
+              return false
+            hooks.select(id)
+            return true
+          },
+        })
+        return
+      }
       await import('./assets/peerjs.min.js')
       if (current !== room) return
       const peer = (room.peer = new window.Peer(
         protocol + (host ? code : 'p-' + token(16)),
-        { debug: 0, secure: true },
+        {
+          debug: 0,
+          secure: true,
+          config: {
+            iceServers: [
+              {
+                urls: [
+                  'stun:stun.cloudflare.com:3478',
+                  'stun:stun.l.google.com:19302',
+                ],
+              },
+            ],
+          },
+        },
       ))
       peer.on('error', (e) => {
         if (current !== room || (room.link && room.channel.open)) return
+        if (room.host && !room.link && e.type === 'webrtc') return
         const reason = {
           'peer-unavailable':
             'Комната не найдена. Проверь код и убедись, что ведущий ещё ждёт.',
@@ -332,6 +419,15 @@ export function rooms(cfg, hooks) {
       )
     }
   }
+  function updateJoin() {
+    const code = parseCode($('roomCode').value)
+    $('joinRoute').textContent = code
+      ? code.length === 16
+        ? 'Вход через сервер'
+        : 'Прямое соединение'
+      : ''
+  }
+  $('roomCode').oninput = updateJoin
   $('coop').onclick = () => show('')
   $('host').onclick = () => open(true)
   $('enterRoom').onsubmit = (e) => {
@@ -388,6 +484,10 @@ export function rooms(cfg, hooks) {
     const code = parseCode(hash)
     history.replaceState(null, '', location.pathname + location.search)
     if (code) show(code)
+    else {
+      show('')
+      note('Приглашение неполное. Скопируй код из окна ведущего.', true)
+    }
   }
   window.addEventListener('hashchange', inviteFromURL)
   window.addEventListener('pagehide', leave)
